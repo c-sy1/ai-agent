@@ -457,31 +457,6 @@ export default function Profile() {
     return s || "—";
   };
 
-  const submitSupport = async (e) => {
-    e.preventDefault();
-    setSupportSending(true);
-    setError("");
-    try {
-      const res = await api.supportCreate(supportForm);
-      setOkMsg(res.msg || "工单已提交");
-      setSupportForm({ category: supportForm.category || "pay", title: "", content: "" });
-      const mine = await api.supportMine();
-      setTickets(mine.data || []);
-    } catch (err) {
-      setPayToast({ type: "err", title: "提交失败", message: err.message || "提交失败" });
-    } finally {
-      setSupportSending(false);
-    }
-  };
-
-  const ticketStatusLabel = (s) => {
-    if (s === "pending") return "待处理";
-    if (s === "processing") return "处理中";
-    if (s === "resolved") return "已解决";
-    if (s === "closed") return "已关闭";
-    return s || "—";
-  };
-
   if (loading) {
     return (
       <div className="page-scroll">
