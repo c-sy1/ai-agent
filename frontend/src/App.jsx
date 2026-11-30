@@ -14,6 +14,7 @@ import Admin from "./pages/Admin";
 import AdminLayout from "./pages/AdminLayout";
 import MapChat from "./pages/MapChat";
 import Knowledge from "./pages/Knowledge";
+import Library from "./pages/Library";
 import FeedbackAdmin from "./pages/FeedbackAdmin";
 import SupportAdmin from "./pages/SupportAdmin";
 
@@ -64,6 +65,7 @@ export default function App() {
         <Route path="chat/:conversationId" element={<Chat />} />
         <Route path="map" element={<MapChat />} />
         <Route path="knowledge" element={<Knowledge manage={false} />} />
+        <Route path="library" element={<Library />} />
         <Route path="works" element={<Works />} />
         <Route path="usage" element={<Usage />} />
         <Route path="profile" element={<Profile />} />

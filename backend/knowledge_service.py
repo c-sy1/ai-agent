@@ -20,8 +20,8 @@ _SEED_DOCS = [
         "title": "Apex AI 能做什么",
         "content": (
             "Apex AI 是通用智能助手。你可以：在工具箱使用写作、翻译、画图、修图、PPT 等能力；"
-            "在地图里查询地点坐标并打点；用行程规划生成一日游建议；在知识库上传资料供对话引用。"
-            "左侧可新建对话，个人主页可查看额度与开通 VIP。"
+            "在地图里查询地点坐标并打点；用行程规划生成一日游建议；在「我的知识库」浏览资料。"
+            "左侧可新建对话，个人中心可查看额度与开通 VIP。"
         ),
     },
     {
@@ -34,37 +34,38 @@ _SEED_DOCS = [
     },
     {
         "category": "常见问题",
-        "title": "VIP 充值怎么开通？",
+        "title": "新用户免费试用规则",
         "content": (
-            "进入「个人中心」选择月卡 / 季卡 / 年卡套餐，确认订单后通过支付宝完成支付。"
-            "到账后一般会自动开通 VIP；若页面未刷新，可稍等片刻或手动刷新查看状态。"
-            "支付异常时请保留订单号，在「帮助与知识库 → 我的反馈工单」提交反馈。"
+            "新注册用户默认享有每日免费对话与生图额度（以个人中心展示为准）。"
+            "额度用尽后可次日恢复，或开通 VIP 提升上限并解锁视频、PPT 等能力。"
+            "试用仅限本人账号合规使用，请勿批量注册或滥用接口。"
         ),
     },
     {
         "category": "常见问题",
-        "title": "文档上传有什么要求？",
+        "title": "知识库文档上传",
         "content": (
-            "知识库资料由管理员在管理端维护；用户端可在「帮助与知识库」浏览公共 FAQ。"
-            "对话中上传图片用于修图/识别时，建议使用常见格式（JPG / PNG / WebP），单张不超过 10MB。"
+            "公共知识库由管理员在后台维护，用户端可在「我的知识库」浏览、在「帮助与知识库」查看 FAQ。"
+            "对话中上传图片用于识别/修图时，建议 JPG / PNG / WebP，单张不超过 10MB。"
             "上传失败可检查网络后重试，或提交反馈并附上截图。"
         ),
     },
     {
         "category": "常见问题",
-        "title": "优惠券怎么使用？",
+        "title": "优惠券问题",
         "content": (
-            "若账户中有可用优惠券，开通 VIP 下单时会自动展示可用券并选择抵扣。"
+            "若账户中有可用优惠券，开通 VIP 下单时会自动展示并选择抵扣。"
             "每笔订单通常仅可使用一张券；过期、已核销或未满足门槛的券不可用。"
-            "券码异常或抵扣未生效时，请携带订单编号提交反馈，管理员将尽快核查。"
+            "券码异常或抵扣未生效时，请携带订单编号在「我的反馈工单」提交反馈。"
         ),
     },
     {
         "category": "常见问题",
-        "title": "验证码收不到怎么办",
+        "title": "VIP 到期说明",
         "content": (
-            "登录 / 找回密码优先使用手机号或邮箱验证码。请确认号码或邮箱填写正确，并检查垃圾箱。"
-            "若仍收不到，可稍后再试或联系管理员排查通道配置。"
+            "VIP 到期后自动恢复普通用户额度，视频与 PPT 等专属能力将暂时不可用。"
+            "可在个人中心续费；续费成功后权益立即恢复，剩余天数按规则累加或覆盖（以订单说明为准）。"
+            "支付异常请保留订单号提交反馈，管理员将尽快核查。"
         ),
     },
     {
@@ -78,14 +79,12 @@ _SEED_DOCS = [
     },
 ]
 
-# 即使库里已有旧文档，也补齐帮助页需要的 FAQ 标题
-_FAQ_ENSURE = [
-    d for d in _SEED_DOCS if d["category"] == "常见问题" and "VIP 充值" in d["title"]
-] + [
-    d for d in _SEED_DOCS if d["category"] == "常见问题" and "文档上传" in d["title"]
-] + [
-    d for d in _SEED_DOCS if d["category"] == "常见问题" and "优惠券" in d["title"]
-]
+_FAQ_ENSURE_TITLES = {
+    "新用户免费试用规则",
+    "知识库文档上传",
+    "优惠券问题",
+    "VIP 到期说明",
+}
 
 
 def migrate_legacy_categories(db: Session) -> None:
@@ -112,13 +111,11 @@ def ensure_seed_docs(db: Session) -> None:
         db.commit()
         return
 
-    for item in _FAQ_ENSURE:
+    by_title = {d["title"]: d for d in _SEED_DOCS if d["title"] in _FAQ_ENSURE_TITLES}
+    for title, item in by_title.items():
         exists = (
             db.query(KnowledgeDoc)
-            .filter(
-                KnowledgeDoc.category == "常见问题",
-                KnowledgeDoc.title == item["title"],
-            )
+            .filter(KnowledgeDoc.category == "常见问题", KnowledgeDoc.title == title)
             .first()
         )
         if exists is None:

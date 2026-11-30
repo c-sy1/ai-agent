@@ -5,6 +5,7 @@ const STATUS_META = {
   pending: { label: "待处理", cls: "st-pending" },
   processing: { label: "处理中", cls: "st-processing" },
   replied: { label: "已回复", cls: "st-replied" },
+  closed: { label: "已完结", cls: "st-closed" },
 };
 
 function formatTime(iso) {
@@ -101,6 +102,7 @@ export default function SupportAdmin() {
           ["pending", "待处理"],
           ["processing", "处理中"],
           ["replied", "已回复"],
+          ["closed", "已完结"],
         ].map(([k, label]) => (
           <button
             key={k}
@@ -179,6 +181,16 @@ export default function SupportAdmin() {
                     />
                   ) : null}
                 </div>
+                {(active.messages || []).length > 0 ? (
+                  <div className="admin-panel" style={{ marginTop: 12 }}>
+                    <h3>沟通记录</h3>
+                    {active.messages.map((m) => (
+                      <p key={m.id} className="admin-muted" style={{ whiteSpace: "pre-wrap" }}>
+                        <strong>{m.sender === "admin" ? "管理员" : "用户"}</strong>：{m.content}
+                      </p>
+                    ))}
+                  </div>
+                ) : null}
                 <div className="admin-panel" style={{ marginTop: 12 }}>
                   <h3>管理员回复</h3>
                   <textarea
@@ -192,6 +204,7 @@ export default function SupportAdmin() {
                     <select value={status} onChange={(e) => setStatus(e.target.value)}>
                       <option value="processing">处理中</option>
                       <option value="replied">已回复</option>
+                      <option value="closed">已完结</option>
                       <option value="pending">待处理</option>
                     </select>
                     <button

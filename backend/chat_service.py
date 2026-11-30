@@ -82,9 +82,9 @@ def _format_asked_questions(history: list[dict], *, current: str = "") -> str:
     )
 
 
-def _kb_search(db: Session, question: str) -> list[dict]:
+def _kb_search(db: Session, question: str, user_id: int | None = None) -> list[dict]:
     """检索知识库，返回命中文档（供注入提示 + 回答末尾标注来源）。"""
-    from database import KnowledgeDoc
+    from database import KnowledgeDoc, UserKnowledgeFile
 
     q = (question or "").strip()
     if not q:
@@ -122,6 +122,33 @@ def _kb_search(db: Session, question: str) -> list[dict]:
                 "score": score,
             }
         )
+    if user_id:
+        priv = (
+            db.query(UserKnowledgeFile)
+            .filter(UserKnowledgeFile.user_id == user_id)
+            .order_by(UserKnowledgeFile.id.desc())
+            .limit(30)
+            .all()
+        )
+        for r in priv:
+            blob = f"{r.display_name}\n{r.content_text or ''}"
+            score = 0
+            if r.display_name and r.display_name in q:
+                score += 6
+            for w in words:
+                if w in blob:
+                    score += 2
+            if score <= 0:
+                continue
+            hits.append(
+                {
+                    "id": f"u{r.id}",
+                    "category": "我的文档",
+                    "title": r.display_name,
+                    "content": (r.content_text or "")[:800],
+                    "score": score,
+                }
+            )
     hits.sort(key=lambda x: x["score"], reverse=True)
     if not hits and cat:
         for r in rows[:2]:
@@ -316,7 +343,7 @@ def chat_in_conversation(
             "若知识库提供了相关资料，请优先依据资料回答，勿编造。"
         )
     )
-    kb_hits = _kb_search(db, question)
+    kb_hits = _kb_search(db, question, user_id=user_id)
     kb = "\n\n".join(
         f"【{h['category']}/{h['title']}】\n{h['content']}" for h in kb_hits
     )
@@ -465,6 +492,18 @@ def chat_in_conversation(
                     f"{e}\n\n"
                     f"{tip}\n\n"
                     "下面先给你文字版分镜/说明：\n\n"
+                )
+                text_part = _unwrap_llm(
+                    _llm_reply(question, history, system_prompt), question
+                )
+                answer += text_part or _demo_reply(question, agent)
+            except Exception as e:
+                kind = "视频" if media_type == "video" else "图片"
+                answer = (
+                    f"⚠️ 真实{kind}生成异常\n\n"
+                    f"{e}\n\n"
+                    "请稍后重试；若持续失败，检查 backend/.env 的 MODELSCOPE_API_KEY / 网络。"
+                    "\n\n下面先给你文字版说明：\n\n"
                 )
                 text_part = _unwrap_llm(
                     _llm_reply(question, history, system_prompt), question

@@ -8,12 +8,21 @@ const CAT_TONE = {
   常见问题: "tone-red",
 };
 
-const TICKET_TYPES = ["VIP充值", "文档上传", "优惠券使用", "功能异常", "其他"];
+const TICKET_TYPES = [
+  "VIP充值",
+  "文档上传",
+  "优惠券使用",
+  "功能异常",
+  "产品问题",
+  "订单问题",
+  "其他",
+];
 
 const STATUS_META = {
   pending: { label: "待处理", cls: "st-pending" },
   processing: { label: "处理中", cls: "st-processing" },
   replied: { label: "已回复", cls: "st-replied" },
+  closed: { label: "已完结", cls: "st-closed" },
 };
 
 function formatTime(iso) {
@@ -34,7 +43,7 @@ function readFileAsDataUrl(file) {
 }
 
 function HelpPage() {
-  const [tab, setTab] = useState("faq");
+  const [tab, setTab] = useState("tickets");
   const [faqs, setFaqs] = useState([]);
   const [faqOpen, setFaqOpen] = useState(null);
   const [tickets, setTickets] = useState([]);
@@ -42,10 +51,11 @@ function HelpPage() {
   const [showForm, setShowForm] = useState(false);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [followup, setFollowup] = useState("");
   const [error, setError] = useState("");
   const [ok, setOk] = useState("");
   const [form, setForm] = useState({
-    ticket_type: "VIP充值",
+    ticket_type: "产品问题",
     description: "",
     order_no: "",
     screenshot_base64: "",
@@ -130,7 +140,7 @@ function HelpPage() {
       const row = res.data;
       setTickets((list) => [row, ...list]);
       setForm({
-        ticket_type: "VIP充值",
+        ticket_type: "产品问题",
         description: "",
         order_no: "",
         screenshot_base64: "",
@@ -147,13 +157,35 @@ function HelpPage() {
     }
   };
 
+  const sendFollowup = async () => {
+    if (!activeTicket) return;
+    setError("");
+    setOk("");
+    setSaving(true);
+    try {
+      const res = await api.followupSupportTicket(activeTicket.id, {
+        content: followup.trim(),
+      });
+      const row = res.data;
+      setTickets((list) => list.map((t) => (t.id === row.id ? row : t)));
+      setFollowup("");
+      setOk("留言已发送");
+    } catch (e) {
+      setError(e.message || "留言失败");
+    } finally {
+      setSaving(false);
+    }
+  };
+
   return (
     <div className="page-scroll help-page">
       <header className="help-header">
         <div>
-          <p className="help-eyebrow">Help & Knowledge</p>
-          <h1>帮助与知识库</h1>
-          <p className="help-lead">遇到问题可提交反馈，管理员将尽快核查回复。</p>
+          <p className="help-eyebrow">Help & Feedback</p>
+          <h1>帮助与反馈</h1>
+          <p className="help-lead">
+            常见 FAQ 与反馈工单：遇到产品、订单、知识库相关问题，可提交工单联系管理员。
+          </p>
         </div>
       </header>
 
@@ -185,7 +217,7 @@ function HelpPage() {
         <section className="help-card">
           <div className="help-card-head">
             <h2>平台常见问题</h2>
-            <p>内容来自管理员公共知识库，可展开查看答案。</p>
+            <p>内容由管理员后台维护，点击展开查看答案。</p>
           </div>
           {loading ? (
             <p className="help-muted">加载中…</p>
@@ -217,11 +249,11 @@ function HelpPage() {
           <div className="help-card-head help-card-head-row">
             <div>
               <h2>我的反馈工单</h2>
-              <p>默认展示你提交的工单；点开可查看管理员回复。</p>
+              <p>点击工单查看详情与管理员回复，可继续追加留言。</p>
             </div>
             <button
               type="button"
-              className="btn-soft"
+              className="help-btn-primary"
               onClick={() => {
                 setShowForm((v) => !v);
                 setOk("");
@@ -263,9 +295,7 @@ function HelpPage() {
                     选择图片
                     <input type="file" accept="image/*" hidden onChange={onPickImage} />
                   </label>
-                  <span className="help-muted">
-                    {form.screenshot_name || "未选择文件"}
-                  </span>
+                  <span className="help-muted">{form.screenshot_name || "未选择文件"}</span>
                   {form.screenshot_base64 ? (
                     <button
                       type="button"
@@ -289,7 +319,7 @@ function HelpPage() {
               <label className="help-field">
                 <span>订单编号（可选）</span>
                 <input
-                  placeholder="如有支付相关问题可填写"
+                  placeholder="如有支付 / 订单相关问题可填写"
                   value={form.order_no}
                   onChange={(e) => setForm((f) => ({ ...f, order_no: e.target.value }))}
                 />
@@ -297,7 +327,7 @@ function HelpPage() {
               <div className="help-form-actions">
                 <button
                   type="button"
-                  className="btn-soft"
+                  className="help-btn-primary"
                   disabled={saving || form.description.trim().length < 5}
                   onClick={submitTicket}
                 >
@@ -310,7 +340,7 @@ function HelpPage() {
           {loading ? (
             <p className="help-muted">加载中…</p>
           ) : tickets.length === 0 ? (
-            <p className="help-muted">还没有工单，点击「新建反馈」提交问题。</p>
+            <p className="help-muted">还没有工单，点击右上角「新建反馈」提交问题。</p>
           ) : (
             <div className="help-ticket-layout">
               <div className="help-ticket-list">
@@ -321,7 +351,11 @@ function HelpPage() {
                       key={t.id}
                       type="button"
                       className={`help-ticket-row${activeId === t.id ? " on" : ""}`}
-                      onClick={() => setActiveId(t.id)}
+                      onClick={() => {
+                        setActiveId(t.id);
+                        setFollowup("");
+                        setOk("");
+                      }}
                     >
                       <div className="help-ticket-row-top">
                         <strong>{t.title || t.ticket_type}</strong>
@@ -332,6 +366,7 @@ function HelpPage() {
                   );
                 })}
               </div>
+
               <div className="help-ticket-detail">
                 {activeTicket ? (
                   <>
@@ -343,18 +378,20 @@ function HelpPage() {
                         {(STATUS_META[activeTicket.status] || STATUS_META.pending).label}
                       </span>
                     </div>
+                    <p className="help-muted">反馈类型：{activeTicket.ticket_type}</p>
                     <p className="help-muted">提交时间：{formatTime(activeTicket.created_at)}</p>
-                    <p className="help-muted">类型：{activeTicket.ticket_type}</p>
                     {activeTicket.order_no ? (
                       <p className="help-muted">订单编号：{activeTicket.order_no}</p>
                     ) : null}
+
                     <div className="help-detail-block">
                       <h4>问题描述</h4>
                       <p>{activeTicket.description}</p>
                     </div>
+
                     {activeTicket.screenshot_url ? (
                       <div className="help-detail-block">
-                        <h4>截图</h4>
+                        <h4>上传截图</h4>
                         <img
                           className="help-shot-preview"
                           src={resolveAssetUrl(activeTicket.screenshot_url)}
@@ -362,6 +399,7 @@ function HelpPage() {
                         />
                       </div>
                     ) : null}
+
                     <div className="help-detail-block help-reply-block">
                       <h4>管理员回复</h4>
                       {activeTicket.admin_reply ? (
@@ -370,6 +408,49 @@ function HelpPage() {
                         <p className="help-muted">暂未回复，请耐心等待。</p>
                       )}
                     </div>
+
+                    {(activeTicket.messages || []).length > 0 ? (
+                      <div className="help-detail-block">
+                        <h4>沟通记录</h4>
+                        <div className="help-msg-list">
+                          {activeTicket.messages.map((m) => (
+                            <div
+                              key={m.id}
+                              className={`help-msg ${m.sender === "admin" ? "admin" : "user"}`}
+                            >
+                              <div className="help-msg-meta">
+                                {m.sender === "admin" ? "管理员" : "我"} · {formatTime(m.created_at)}
+                              </div>
+                              <p>{m.content}</p>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    ) : null}
+
+                    {activeTicket.status !== "closed" ? (
+                      <div className="help-followup">
+                        <h4>追加留言</h4>
+                        <textarea
+                          rows={3}
+                          placeholder="继续补充说明，管理员会看到…"
+                          value={followup}
+                          onChange={(e) => setFollowup(e.target.value)}
+                        />
+                        <button
+                          type="button"
+                          className="help-btn-primary"
+                          disabled={saving || followup.trim().length < 2}
+                          onClick={sendFollowup}
+                        >
+                          {saving ? "发送中…" : "发送留言"}
+                        </button>
+                      </div>
+                    ) : (
+                      <p className="help-muted" style={{ marginTop: 12 }}>
+                        工单已完结，如需帮助请新建反馈。
+                      </p>
+                    )}
                   </>
                 ) : (
                   <p className="help-muted">选择左侧工单查看详情与回复。</p>

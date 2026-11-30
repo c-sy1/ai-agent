@@ -77,7 +77,7 @@ async function request(path, options = {}) {
       throw new Error("请求超时，请稍后重试");
     }
     if (e instanceof TypeError || e.message === "Failed to fetch") {
-      throw new Error("NETWORK");
+      throw new Error("网络连接失败，请确认后端已启动（127.0.0.1:8000）后重试");
     }
     throw e;
   } finally {
@@ -140,6 +140,8 @@ export const api = {
     const q = new URLSearchParams(params).toString();
     return request(`/api/works${q ? `?${q}` : ""}`);
   },
+  deleteWork: (body) =>
+    request("/api/works/delete", { method: "POST", body: JSON.stringify(body) }),
   tools: (params = {}) => {
     const q = new URLSearchParams(params).toString();
     return request(`/api/tools${q ? `?${q}` : ""}`);
@@ -239,10 +241,49 @@ export const api = {
     request("/api/knowledge/docs", { method: "POST", body: JSON.stringify(body) }),
   knowledgeRemove: (id) =>
     request(`/api/knowledge/docs/${id}/remove`, { method: "POST", body: "{}" }),
+  userKbFiles: () => request("/api/user-kb/files"),
+  userKbDetail: (id) => request(`/api/user-kb/files/${id}`),
+  userKbUpload: async (file) => {
+    const form = new FormData();
+    form.append("file", file);
+    const url = resolveApiUrl("/api/user-kb/files");
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 120000);
+    try {
+      const res = await fetch(url, {
+        method: "POST",
+        headers: { ...authHeaders() },
+        body: form,
+        signal: controller.signal,
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data.detail || data.msg || `上传失败(${res.status})`);
+      }
+      if (data.code && data.code !== 200) {
+        throw new Error(data.msg || "上传失败");
+      }
+      return data;
+    } finally {
+      clearTimeout(timer);
+    }
+  },
+  userKbRename: (id, display_name) =>
+    request(`/api/user-kb/files/${id}/rename`, {
+      method: "POST",
+      body: JSON.stringify({ display_name }),
+    }),
+  userKbRemove: (id) =>
+    request(`/api/user-kb/files/${id}/remove`, { method: "POST", body: "{}" }),
   mySupportTickets: () => request("/api/support/tickets"),
   mySupportTicket: (id) => request(`/api/support/tickets/${id}`),
   createSupportTicket: (body) =>
     request("/api/support/tickets", { method: "POST", body: JSON.stringify(body) }),
+  followupSupportTicket: (id, body) =>
+    request(`/api/support/tickets/${id}/messages`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
   adminSupportTickets: () => request("/api/admin/support/tickets"),
   adminSupportReply: (id, body) =>
     request(`/api/admin/support/tickets/${id}/reply`, {

@@ -271,6 +271,33 @@ class KnowledgeDoc(Base):
     )
 
 
+class UserKnowledgeFile(Base):
+    """用户私有知识库文档。"""
+
+    __tablename__ = "user_knowledge_files"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    user_id = Column(
+        Integer,
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    filename = Column(String(255), nullable=False, default="")  # 磁盘文件名
+    display_name = Column(String(200), nullable=False, default="")  # 展示名
+    file_type = Column(String(20), nullable=False, default="txt")  # txt|pdf|docx
+    file_url = Column(String(500), nullable=False, default="")
+    content_text = Column(Text, nullable=False, default="")
+    size_bytes = Column(Integer, nullable=False, default=0)
+    created_at = Column(DateTime, nullable=False, server_default=func.now())
+    updated_at = Column(
+        DateTime,
+        nullable=False,
+        server_default=func.now(),
+        onupdate=func.now(),
+    )
+
+
 class SupportTicket(Base):
     """用户反馈工单。"""
 
@@ -288,7 +315,8 @@ class SupportTicket(Base):
     description = Column(Text, nullable=False, default="")
     screenshot_url = Column(String(500), nullable=False, default="")
     order_no = Column(String(64), nullable=False, default="")
-    status = Column(String(20), nullable=False, default="pending")  # pending|processing|replied
+    # pending|processing|replied|closed
+    status = Column(String(20), nullable=False, default="pending")
     admin_reply = Column(Text, nullable=False, default="")
     replied_at = Column(DateTime, nullable=True)
     created_at = Column(DateTime, nullable=False, server_default=func.now())
@@ -298,6 +326,23 @@ class SupportTicket(Base):
         server_default=func.now(),
         onupdate=func.now(),
     )
+
+
+class SupportTicketMessage(Base):
+    """工单追加沟通（用户留言 / 管理员回复）。"""
+
+    __tablename__ = "support_ticket_messages"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    ticket_id = Column(
+        Integer,
+        ForeignKey("support_tickets.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    sender = Column(String(20), nullable=False, default="user")  # user | admin
+    content = Column(Text, nullable=False, default="")
+    created_at = Column(DateTime, nullable=False, server_default=func.now())
 
 
 def _migrate_tool_columns():

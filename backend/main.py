@@ -3,7 +3,7 @@ import re
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from fastapi import Depends, FastAPI, HTTPException, Query, Request
+from fastapi import Depends, FastAPI, File, HTTPException, Query, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
@@ -47,13 +47,16 @@ from database import (
     RechargeOrder,
     SmsLog,
     SupportTicket,
+    SupportTicketMessage,
     Tool,
     User,
+    UserKnowledgeFile,
     SessionLocal,
     get_db,
     init_db,
 )
 from knowledge_service import KB_CATEGORIES, ensure_seed_docs, list_docs
+from user_kb_service import delete_user_file, save_user_file
 from email_service import (
     EMAIL_SCENES,
     email_configured,
@@ -1154,6 +1157,13 @@ def chat(
         answer = chat_in_conversation(db, req.user_id, conv_id, req.question)
     except ValueError as e:
         raise HTTPException(status_code=404, detail=str(e)) from e
+    except MediaError as e:
+        raise HTTPException(status_code=502, detail=str(e)) from e
+    except Exception as e:
+        raise HTTPException(
+            status_code=500,
+            detail=f"对话处理失败：{e}",
+        ) from e
 
     map_point = parse_map_marker(answer)
     maps = parse_all_map_markers(answer)
@@ -1451,8 +1461,120 @@ def knowledge_remove(
     return {"code": 200, "msg": "已删除"}
 
 
-TICKET_TYPES = ["VIP充值", "文档上传", "优惠券使用", "功能异常", "其他"]
-TICKET_STATUSES = {"pending", "processing", "replied"}
+class UserKbRenameReq(BaseModel):
+    display_name: str
+
+
+def _user_kb_row(row: UserKnowledgeFile) -> dict:
+    return {
+        "id": row.id,
+        "display_name": row.display_name,
+        "filename": row.filename,
+        "file_type": row.file_type,
+        "file_url": row.file_url,
+        "size_bytes": row.size_bytes or 0,
+        "created_at": row.created_at.isoformat() if row.created_at else "",
+        "updated_at": row.updated_at.isoformat() if row.updated_at else "",
+        "preview": (row.content_text or "")[:400],
+    }
+
+
+@app.get("/api/user-kb/files")
+def user_kb_list(
+    db: Session = Depends(get_db),
+    auth: User = Depends(get_current_user),
+):
+    rows = (
+        db.query(UserKnowledgeFile)
+        .filter(UserKnowledgeFile.user_id == auth.id)
+        .order_by(UserKnowledgeFile.id.desc())
+        .all()
+    )
+    return {"code": 200, "data": [_user_kb_row(r) for r in rows]}
+
+
+@app.get("/api/user-kb/files/{file_id}")
+def user_kb_detail(
+    file_id: int,
+    db: Session = Depends(get_db),
+    auth: User = Depends(get_current_user),
+):
+    row = db.get(UserKnowledgeFile, file_id)
+    if row is None or row.user_id != auth.id:
+        raise HTTPException(status_code=404, detail="文档不存在")
+    data = _user_kb_row(row)
+    data["content"] = row.content_text or ""
+    return {"code": 200, "data": data}
+
+
+@app.post("/api/user-kb/files")
+async def user_kb_upload(
+    file: UploadFile = File(...),
+    db: Session = Depends(get_db),
+    auth: User = Depends(get_current_user),
+):
+    raw = await file.read()
+    try:
+        saved = save_user_file(auth.id, file.filename or "doc.txt", raw)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
+    row = UserKnowledgeFile(
+        user_id=auth.id,
+        filename=saved["filename"],
+        display_name=saved["display_name"],
+        file_type=saved["file_type"],
+        file_url=saved["file_url"],
+        content_text=saved["content_text"],
+        size_bytes=saved["size_bytes"],
+    )
+    db.add(row)
+    db.commit()
+    db.refresh(row)
+    return {"code": 200, "msg": "上传成功", "data": _user_kb_row(row)}
+
+
+@app.post("/api/user-kb/files/{file_id}/rename")
+def user_kb_rename(
+    file_id: int,
+    req: UserKbRenameReq,
+    db: Session = Depends(get_db),
+    auth: User = Depends(get_current_user),
+):
+    row = db.get(UserKnowledgeFile, file_id)
+    if row is None or row.user_id != auth.id:
+        raise HTTPException(status_code=404, detail="文档不存在")
+    name = (req.display_name or "").strip()
+    if not name:
+        raise HTTPException(status_code=400, detail="名称不能为空")
+    # 保留扩展名
+    ext = ""
+    if "." in row.display_name:
+        ext = "." + row.display_name.rsplit(".", 1)[-1]
+    if ext and not name.lower().endswith(ext.lower()):
+        name = f"{name}{ext}"
+    row.display_name = name[:180]
+    db.commit()
+    db.refresh(row)
+    return {"code": 200, "msg": "已重命名", "data": _user_kb_row(row)}
+
+
+@app.post("/api/user-kb/files/{file_id}/remove")
+def user_kb_remove(
+    file_id: int,
+    db: Session = Depends(get_db),
+    auth: User = Depends(get_current_user),
+):
+    row = db.get(UserKnowledgeFile, file_id)
+    if row is None or row.user_id != auth.id:
+        raise HTTPException(status_code=404, detail="文档不存在")
+    delete_user_file(auth.id, row.filename)
+    db.delete(row)
+    db.commit()
+    return {"code": 200, "msg": "已删除"}
+
+
+TICKET_TYPES = ["VIP充值", "文档上传", "优惠券使用", "功能异常", "产品问题", "订单问题", "其他"]
+TICKET_STATUSES = {"pending", "processing", "replied", "closed"}
 
 
 class SupportTicketCreateReq(BaseModel):
@@ -1467,9 +1589,31 @@ class AdminTicketReplyReq(BaseModel):
     status: str = "replied"
 
 
-def _ticket_row(db: Session, t: SupportTicket) -> dict:
+class SupportTicketMessageReq(BaseModel):
+    content: str
+
+
+def _ticket_messages(db: Session, ticket_id: int) -> list[dict]:
+    rows = (
+        db.query(SupportTicketMessage)
+        .filter(SupportTicketMessage.ticket_id == ticket_id)
+        .order_by(SupportTicketMessage.id.asc())
+        .all()
+    )
+    return [
+        {
+            "id": m.id,
+            "sender": m.sender,
+            "content": m.content or "",
+            "created_at": m.created_at.isoformat() if m.created_at else "",
+        }
+        for m in rows
+    ]
+
+
+def _ticket_row(db: Session, t: SupportTicket, with_messages: bool = True) -> dict:
     user = db.get(User, t.user_id)
-    return {
+    data = {
         "id": t.id,
         "user_id": t.user_id,
         "username": user.username if user else "",
@@ -1484,6 +1628,9 @@ def _ticket_row(db: Session, t: SupportTicket) -> dict:
         "replied_at": t.replied_at.isoformat() if t.replied_at else "",
         "created_at": t.created_at.isoformat() if t.created_at else "",
     }
+    if with_messages:
+        data["messages"] = _ticket_messages(db, t.id)
+    return data
 
 
 @app.get("/api/support/tickets")
@@ -1548,6 +1695,34 @@ def create_support_ticket(
     return {"code": 200, "msg": "反馈已提交", "data": _ticket_row(db, row)}
 
 
+@app.post("/api/support/tickets/{ticket_id}/messages")
+def user_ticket_followup(
+    ticket_id: int,
+    req: SupportTicketMessageReq,
+    db: Session = Depends(get_db),
+    auth: User = Depends(get_current_user),
+):
+    row = db.get(SupportTicket, ticket_id)
+    if row is None or row.user_id != auth.id:
+        raise HTTPException(status_code=404, detail="工单不存在")
+    if (row.status or "") == "closed":
+        raise HTTPException(status_code=400, detail="工单已完结，无法继续留言")
+    content = (req.content or "").strip()
+    if len(content) < 2:
+        raise HTTPException(status_code=400, detail="请填写留言内容")
+    msg = SupportTicketMessage(
+        ticket_id=row.id,
+        sender="user",
+        content=content[:2000],
+    )
+    db.add(msg)
+    if row.status in ("replied", "pending"):
+        row.status = "processing"
+    db.commit()
+    db.refresh(row)
+    return {"code": 200, "msg": "已追加留言", "data": _ticket_row(db, row)}
+
+
 @app.get("/api/admin/support/tickets")
 def admin_support_tickets(
     db: Session = Depends(get_db),
@@ -1577,8 +1752,15 @@ def admin_support_reply(
         raise HTTPException(status_code=400, detail="状态无效")
     row.admin_reply = reply[:4000]
     row.status = status
-    if status == "replied":
+    if status in ("replied", "closed"):
         row.replied_at = datetime.utcnow()
+    db.add(
+        SupportTicketMessage(
+            ticket_id=row.id,
+            sender="admin",
+            content=reply[:2000],
+        )
+    )
     db.commit()
     db.refresh(row)
     return {"code": 200, "msg": "已回复", "data": _ticket_row(db, row)}
@@ -2394,6 +2576,7 @@ def list_works(
                     "url": f"/generated/{url_prefix}/{path.name}",
                     "size": size,
                     "mtime": mtime,
+                    "created_at": datetime.fromtimestamp(mtime).isoformat(),
                 }
             )
 
@@ -2406,6 +2589,46 @@ def list_works(
 
     items.sort(key=lambda x: x["mtime"], reverse=True)
     return {"code": 200, "data": items[:limit]}
+
+
+class WorksDeleteReq(BaseModel):
+    kind: str
+    name: str
+
+
+@app.post("/api/works/delete")
+def delete_work(
+    req: WorksDeleteReq,
+    auth: User = Depends(get_current_user),
+):
+    """删除作品文件（仅允许 generated 下的图片/视频）。"""
+    from media_service import IMAGE_DIR, UPLOAD_DIR, VIDEO_DIR
+
+    _ = auth
+    kind = (req.kind or "").strip().lower()
+    name = (req.name or "").strip()
+    if not name or "/" in name or "\\" in name or ".." in name:
+        raise HTTPException(status_code=400, detail="文件名无效")
+    folders: list[Path] = []
+    if kind == "image":
+        folders = [IMAGE_DIR, UPLOAD_DIR]
+    elif kind == "video":
+        folders = [VIDEO_DIR]
+    else:
+        raise HTTPException(status_code=400, detail="类型无效")
+    target = None
+    for folder in folders:
+        cand = folder / name
+        if cand.is_file():
+            target = cand
+            break
+    if target is None:
+        raise HTTPException(status_code=404, detail="作品不存在")
+    try:
+        target.unlink()
+    except OSError as e:
+        raise HTTPException(status_code=500, detail=f"删除失败：{e}") from e
+    return {"code": 200, "msg": "已删除"}
 
 
 _ASSETS_DIR = _FRONTEND_DIST / "assets"

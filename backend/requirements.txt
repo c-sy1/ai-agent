@@ -13,3 +13,6 @@ Pillow
 numpy
 bcrypt
 PyJWT
+pypdf
+python-docx
+python-multipart

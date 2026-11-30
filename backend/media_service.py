@@ -196,6 +196,15 @@ def _generate_image_dashscope(prompt: str) -> str:
     return _save_image_url(urls[0])
 
 
+def _as_media_error(exc: Exception, prefix: str) -> MediaError:
+    msg = str(exc).strip() or exc.__class__.__name__
+    if "SSL" in msg or "EOF" in msg or "ConnectError" in msg:
+        return MediaError(f"{prefix}网络/SSL 连接失败，请稍后重试（{msg[:120]}）")
+    if "timeout" in msg.lower() or "Timeout" in msg:
+        return MediaError(f"{prefix}请求超时，请稍后重试")
+    return MediaError(f"{prefix}{msg[:200]}")
+
+
 def generate_image(prompt: str) -> str:
     prompt = (prompt or "").strip()
     if not prompt:
@@ -207,10 +216,14 @@ def generate_image(prompt: str) -> str:
         return _generate_image_modelscope(prompt)
     except MediaError as e:
         errors.append(f"魔搭：{e}")
+    except Exception as e:
+        errors.append(str(_as_media_error(e, "魔搭：")))
     try:
         return _generate_image_dashscope(prompt)
     except MediaError as e:
         errors.append(f"通义万相：{e}")
+    except Exception as e:
+        errors.append(str(_as_media_error(e, "通义万相：")))
     raise MediaError("；".join(errors) if errors else "图片生成失败")
 
 
