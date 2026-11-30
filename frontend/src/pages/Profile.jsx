@@ -11,15 +11,7 @@ const FAQ_ITEMS = [
   },
   {
     q: "可以退款吗？",
-    a: "虚拟会员服务开通后原则上不支持无理由退款。若重复扣款或支付异常，请保留订单号，通过下方「联系客服」提交工单核对。",
-  },
-  {
-    q: "优惠券怎么用？从哪获得？",
-    a: "注册自动获赠新人券 APEX5；活动券 APEX10 可在个人中心领取一次。遇到故障可联系客服，处理后可能获赠补偿券。点选可用券后再支付即可抵扣。",
-  },
-  {
-    q: "出问题怎么找客服？",
-    a: "在个人中心「联系客服」提交工单，说明问题与订单号。客服回复后可在此查看进度；确认属实后可能赠送补偿优惠券。",
+    a: "虚拟会员服务开通后原则上不支持无理由退款。若重复扣款或支付异常，请保留订单号联系管理员核对。",
   },
   {
     q: "VIP 到期后会怎样？",
@@ -72,11 +64,7 @@ export default function Profile() {
   const session = getSession();
   const [profile, setProfile] = useState(null);
   const [packages, setPackages] = useState([]);
-  const [campaignCoupons, setCampaignCoupons] = useState([]);
-  const [myCoupons, setMyCoupons] = useState([]);
-  const [couponRules, setCouponRules] = useState("");
   const [refundNote, setRefundNote] = useState("");
-  const [claiming, setClaiming] = useState("");
   const [payReady, setPayReady] = useState(false);
   const [alipayReady, setAlipayReady] = useState(false);
   const [wechatReady, setWechatReady] = useState(false);
@@ -90,8 +78,6 @@ export default function Profile() {
   const [paying, setPaying] = useState("");
   const [error, setError] = useState("");
   const [okMsg, setOkMsg] = useState("");
-  const [couponCode, setCouponCode] = useState("");
-  const [couponInput, setCouponInput] = useState("");
   const [benefitDetail, setBenefitDetail] = useState(null);
   const [faqOpen, setFaqOpen] = useState(null);
   const [payToast, setPayToast] = useState(null);
@@ -101,36 +87,20 @@ export default function Profile() {
   const [orderQ, setOrderQ] = useState("");
   const [orderPage, setOrderPage] = useState(1);
   const [orderDetail, setOrderDetail] = useState(null);
-  const [supportCats, setSupportCats] = useState([]);
-  const [tickets, setTickets] = useState([]);
-  const [supportForm, setSupportForm] = useState({
-    category: "pay",
-    title: "",
-    content: "",
-  });
-  const [supportSending, setSupportSending] = useState(false);
 
   const refresh = async () => {
     const current = getSession();
     if (!current?.user_id) return;
-    const [res, pkg, ord, couponBag, cats, mineTickets] = await Promise.all([
+    const [res, pkg, ord] = await Promise.all([
       api.profile(current.user_id),
       api.vipPackages(),
       api.vipOrders(current.user_id),
-      api.vipCouponsMine().catch(() => ({ data: { mine: [], campaign: [], rules: "" } })),
-      api.supportCategories().catch(() => ({ data: [] })),
-      api.supportMine().catch(() => ({ data: [] })),
     ]);
     setProfile(res.data);
     setNickname(res.data.nickname || "");
     setEmail(res.data.email || "");
     setPackages(pkg.data?.packages || []);
-    setCampaignCoupons(couponBag.data?.campaign || pkg.data?.coupons || []);
-    setMyCoupons(couponBag.data?.mine || []);
-    setCouponRules(couponBag.data?.rules || pkg.data?.coupon_rules || "");
     setRefundNote(pkg.data?.refund_note || "");
-    setSupportCats(cats.data || []);
-    setTickets(mineTickets.data || []);
     const ali = Boolean(pkg.data?.channels?.alipay ?? pkg.data?.alipay_ready);
     const wx = Boolean(pkg.data?.channels?.wechat ?? pkg.data?.wechat_ready);
     setAlipayReady(ali);
@@ -267,7 +237,6 @@ export default function Profile() {
         user_id: current.user_id,
         package_id: packageId,
         channel: payChannel,
-        coupon_code: couponCode || "",
       });
       openPayResult(res.data);
     } catch (err) {
@@ -321,16 +290,6 @@ export default function Profile() {
     navigate("/login", { replace: true });
   };
 
-  const availableCoupons = useMemo(
-    () => (myCoupons || []).filter((c) => c.status === "available"),
-    [myCoupons]
-  );
-
-  const activeCoupon = useMemo(
-    () => availableCoupons.find((c) => c.code === couponCode) || null,
-    [availableCoupons, couponCode]
-  );
-
   const formalOrders = useMemo(() => {
     return (orders || []).filter((o) => {
       const pid = (o.package_id || "").toLowerCase();
@@ -369,93 +328,8 @@ export default function Profile() {
   }, [orderStatus, orderFrom, orderTo, orderQ]);
 
   const pricedPackages = useMemo(() => {
-    return packages.map((p) => {
-      let payAmount = Number(p.price);
-      let discount = 0;
-      if (activeCoupon && payAmount >= Number(activeCoupon.min_amount)) {
-        discount = Number(activeCoupon.off);
-        payAmount = Math.max(0.01, Math.round((payAmount - discount) * 100) / 100);
-      }
-      return { ...p, payAmount, discount, couponOk: discount > 0 };
-    });
-  }, [packages, activeCoupon]);
-
-  const applyCouponInput = () => {
-    const code = couponInput.trim().toUpperCase();
-    if (!code) {
-      setCouponCode("");
-      return;
-    }
-    const hit = availableCoupons.find((c) => c.code === code);
-    if (!hit) {
-      const owned = (myCoupons || []).find((c) => c.code === code);
-      if (owned?.status === "used") {
-        setPayToast({ type: "err", title: "无法使用", message: "该优惠券已使用，每人限用 1 次。" });
-        return;
-      }
-      if (owned?.status === "reserved") {
-        setPayToast({
-          type: "err",
-          title: "优惠券占用中",
-          message: "该券正在待支付订单中占用，请先取消订单或完成支付。",
-        });
-        return;
-      }
-      if (owned?.status === "expired") {
-        setPayToast({ type: "err", title: "无法使用", message: "该优惠券已过期（领取后 7 天内有效）。" });
-        return;
-      }
-      setPayToast({
-        type: "err",
-        title: "券包中没有此券",
-        message: "请先领取活动券，或确认新人券是否已到账。",
-      });
-      return;
-    }
-    setCouponCode(hit.code);
-    setOkMsg(`已选用优惠券 ${hit.code}`);
-  };
-
-  const claimCampaign = async (code) => {
-    setClaiming(code);
-    setError("");
-    try {
-      const res = await api.vipCouponClaim(code);
-      setMyCoupons(res.data || []);
-      setOkMsg(res.msg || `已领取 ${code}`);
-      setCouponCode(code);
-      setCouponInput(code);
-    } catch (err) {
-      setPayToast({ type: "err", title: "领取失败", message: err.message || "领取失败" });
-    } finally {
-      setClaiming("");
-    }
-  };
-
-  const submitSupport = async (e) => {
-    e.preventDefault();
-    setSupportSending(true);
-    setError("");
-    try {
-      const res = await api.supportCreate(supportForm);
-      setOkMsg(res.msg || "工单已提交");
-      setSupportForm({ category: supportForm.category || "pay", title: "", content: "" });
-      const mine = await api.supportMine();
-      setTickets(mine.data || []);
-    } catch (err) {
-      setPayToast({ type: "err", title: "提交失败", message: err.message || "提交失败" });
-    } finally {
-      setSupportSending(false);
-    }
-  };
-
-  const ticketStatusLabel = (s) => {
-    if (s === "pending") return "待处理";
-    if (s === "processing") return "处理中";
-    if (s === "resolved") return "已解决";
-    if (s === "closed") return "已关闭";
-    return s || "—";
-  };
+    return packages.map((p) => ({ ...p, payAmount: Number(p.price) }));
+  }, [packages]);
 
   if (loading) {
     return (
@@ -627,93 +501,6 @@ export default function Profile() {
           )}
         </p>
 
-        <div className="coupon-box">
-          <div className="coupon-box-top">
-            <h3>我的优惠券</h3>
-            <div className="coupon-apply">
-              <input
-                value={couponInput}
-                onChange={(e) => setCouponInput(e.target.value)}
-                placeholder="输入已有券码选用"
-              />
-              <button type="button" className="logout-btn" onClick={applyCouponInput}>
-                选用
-              </button>
-              {couponCode ? (
-                <button
-                  type="button"
-                  className="logout-btn"
-                  onClick={() => {
-                    setCouponCode("");
-                    setCouponInput("");
-                  }}
-                >
-                  清除
-                </button>
-              ) : null}
-            </div>
-          </div>
-          {couponRules ? <p className="profile-desc coupon-rules">{couponRules}</p> : null}
-
-          <div className="coupon-list">
-            {myCoupons.length === 0 ? (
-              <p className="profile-desc">暂无优惠券，注册用户会自动获赠新人券</p>
-            ) : (
-              myCoupons.map((c) => {
-                const usable = c.status === "available";
-                return (
-                  <button
-                    key={`${c.id}-${c.code}`}
-                    type="button"
-                    className={`coupon-card status-${c.status}${couponCode === c.code && usable ? " on" : ""}`}
-                    disabled={!usable}
-                    onClick={() => {
-                      if (!usable) return;
-                      setCouponCode(c.code);
-                      setCouponInput(c.code);
-                    }}
-                  >
-                    <strong>{c.label}</strong>
-                    <span>{c.desc}</span>
-                    <em>
-                      {c.code}
-                      {c.status === "available" && c.expire_at
-                        ? ` · ${String(c.expire_at).slice(0, 10)} 前有效`
-                        : c.status === "reserved"
-                          ? " · 支付中占用"
-                          : c.status === "used"
-                            ? " · 已使用"
-                            : c.status === "expired"
-                              ? " · 已过期"
-                              : ""}
-                    </em>
-                  </button>
-                );
-              })
-            )}
-          </div>
-
-          <div className="coupon-claim-row">
-            <span>活动领取</span>
-            {(campaignCoupons || [])
-              .filter((c) => c.claimable)
-              .map((c) => {
-                const owned = (myCoupons || []).some((m) => m.code === c.code);
-                return (
-                  <button
-                    key={c.code}
-                    type="button"
-                    className="logout-btn"
-                    disabled={owned || claiming === c.code}
-                    onClick={() => claimCampaign(c.code)}
-                  >
-                    {owned ? `已领 ${c.code}` : claiming === c.code ? "领取中…" : `领取 ${c.code}`}
-                  </button>
-                );
-              })}
-          </div>
-        </div>
-
         {payReady && wechatReady && (
           <div className="pay-channel" style={{ marginBottom: 14, display: "flex", gap: 16 }}>
             <label style={{ display: "flex", alignItems: "center", gap: 6 }}>
@@ -765,12 +552,8 @@ export default function Profile() {
             <div key={p.id} className={`vip-pack card${p.recommended ? " recommended" : ""}`}>
               {p.recommended ? <span className="vip-reco-tag">性价比推荐</span> : null}
               <strong>{p.name}</strong>
-              <div className="vip-price">
-                ¥{p.payAmount}
-                {p.couponOk ? <s>¥{p.price}</s> : null}
-              </div>
+              <div className="vip-price">¥{p.payAmount}</div>
               <p>{p.desc}</p>
-              {p.couponOk ? <p className="vip-coupon-hint">已抵扣 ¥{p.discount}</p> : null}
               <button
                 type="button"
                 className="btn-primary"
@@ -915,90 +698,6 @@ export default function Profile() {
               ) : null}
             </>
           )}
-        </div>
-
-        <div className="card support-box" id="support" style={{ marginTop: 16 }}>
-          <h3 className="panel-title">联系客服</h3>
-          <p className="profile-desc">
-            支付异常、权益问题或功能故障可在此提交工单。客服处理后会回复，必要时赠送补偿优惠券。
-          </p>
-          <form className="support-form" onSubmit={submitSupport}>
-            <div className="form-field">
-              <label>问题类型</label>
-              <select
-                value={supportForm.category}
-                onChange={(e) => setSupportForm((f) => ({ ...f, category: e.target.value }))}
-              >
-                {(supportCats.length
-                  ? supportCats
-                  : [
-                      { value: "pay", label: "支付/订单异常" },
-                      { value: "vip", label: "VIP/权益问题" },
-                      { value: "bug", label: "功能故障" },
-                      { value: "account", label: "账号安全" },
-                      { value: "other", label: "其他" },
-                    ]
-                ).map((c) => (
-                  <option key={c.value} value={c.value}>
-                    {c.label}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div className="form-field">
-              <label>标题（可选）</label>
-              <input
-                value={supportForm.title}
-                onChange={(e) => setSupportForm((f) => ({ ...f, title: e.target.value }))}
-                placeholder="例如：重复扣款 / 支付成功未开通"
-              />
-            </div>
-            <div className="form-field">
-              <label>问题描述</label>
-              <textarea
-                rows={4}
-                required
-                value={supportForm.content}
-                onChange={(e) => setSupportForm((f) => ({ ...f, content: e.target.value }))}
-                placeholder="请说明现象、发生时间，如有订单号请一并写上"
-              />
-            </div>
-            <button type="submit" className="btn-primary" disabled={supportSending}>
-              {supportSending ? "提交中…" : "提交工单"}
-            </button>
-          </form>
-
-          <div className="ticket-list">
-            <h4>我的工单</h4>
-            {tickets.length === 0 ? (
-              <p className="profile-desc">暂无工单</p>
-            ) : (
-              tickets.map((t) => (
-                <div key={t.id} className="ticket-card">
-                  <div className="ticket-head">
-                    <strong>
-                      #{t.id} {t.title}
-                    </strong>
-                    <span className={`order-status status-${t.status === "resolved" ? "paid" : t.status === "pending" ? "pending" : "cancelled"}`}>
-                      {ticketStatusLabel(t.status)}
-                    </span>
-                  </div>
-                  <p className="ticket-content">{t.content}</p>
-                  {t.admin_reply ? (
-                    <div className="ticket-reply">
-                      <em>客服回复</em>
-                      <p>{t.admin_reply}</p>
-                      {t.granted_coupon_code ? (
-                        <p className="form-ok">已赠券：{t.granted_coupon_code}</p>
-                      ) : null}
-                    </div>
-                  ) : (
-                    <p className="profile-desc">等待客服处理…</p>
-                  )}
-                </div>
-              ))
-            )}
-          </div>
         </div>
 
         <div className="profile-faq">

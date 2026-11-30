@@ -135,11 +135,8 @@ def create_vip_order(
     package_id: str,
     *,
     channel: str = "alipay",
-    coupon_code: str = "",
 ) -> tuple[RechargeOrder, dict]:
     """创建待支付订单并返回支付参数。channel: alipay | wechat。"""
-    from coupon_service import apply_user_coupon, release_coupon, reserve_coupon
-
     pkg = get_package(package_id)
     if not pkg:
         raise ValueError("套餐不存在")
@@ -150,11 +147,7 @@ def create_vip_order(
     if channel not in ("alipay", "wechat"):
         raise ValueError("支付方式仅支持 alipay 或 wechat")
 
-    amount, coupon, coupon_row = apply_user_coupon(db, user, pkg["price"], coupon_code)
-    remark = "待支付"
-    if coupon:
-        remark = f"待支付 · 券 {coupon['code']} 减 {coupon['off']}"
-
+    amount = float(pkg["price"])
     out_trade_no = new_out_trade_no(user.id)
     order = RechargeOrder(
         user_id=user.id,
@@ -164,7 +157,7 @@ def create_vip_order(
         days=pkg["days"],
         status="pending",
         channel=channel,
-        remark=remark,
+        remark="待支付",
         out_trade_no=out_trade_no,
     )
     db.add(order)
@@ -187,21 +180,16 @@ def create_vip_order(
             )
             pay = {"channel": "alipay", "pay_url": pay_url, "code_url": ""}
     except (PaymentConfigError, WechatPaymentConfigError):
-        if coupon_row is not None:
-            release_coupon(db, coupon_row)
         order.status = "closed"
         order.remark = "支付未配置"
         db.commit()
         raise
 
-    if coupon_row is not None:
-        reserve_coupon(db, coupon_row, order.id)
     db.commit()
     db.refresh(order)
 
     pay["amount"] = amount
     pay["original_amount"] = pkg["price"]
-    pay["coupon"] = coupon
     return order, pay
 
 
@@ -252,9 +240,6 @@ def mark_order_paid(
     order.status = "paid"
     order.remark = f"{label}已支付 {trade_no}".strip()
     order.channel = ch
-    from coupon_service import mark_coupon_used_for_order
-
-    mark_coupon_used_for_order(db, order.user_id, order.id)
     db.commit()
     db.refresh(order)
     from sms_service import notify_vip_opened
