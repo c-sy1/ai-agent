@@ -32,7 +32,7 @@ function authHeaders() {
   return token ? { Authorization: `Bearer ${token}` } : {};
 }
 
-async function request(path, options = {}) {
+async function requestOnce(path, options = {}) {
   const { timeoutMs = 30000, ...fetchOptions } = options;
   const url = resolveApiUrl(path);
   const controller = new AbortController();
@@ -68,16 +68,41 @@ async function request(path, options = {}) {
       throw new Error("请求超时，请稍后重试");
     }
     if (e instanceof TypeError || e.message === "Failed to fetch") {
-      const hint =
-        typeof window !== "undefined" &&
-        (window.location.hostname === "127.0.0.1" || window.location.hostname === "localhost")
-          ? "请确认本机后端已启动（127.0.0.1:8000）后重试"
-          : "请确认服务器后端服务正常，或稍后重试";
-      throw new Error(`网络连接失败，${hint}`);
+      const err = new Error("NETWORK");
+      err.cause = e;
+      throw err;
     }
     throw e;
   } finally {
     clearTimeout(timer);
+  }
+}
+
+async function request(path, options = {}) {
+  try {
+    return await requestOnce(path, options);
+  } catch (e) {
+    // 公网偶发断连：自动再试一次，避开部署重启/瞬时抖动
+    if (e.message === "NETWORK") {
+      await new Promise((r) => setTimeout(r, 800));
+      try {
+        return await requestOnce(path, options);
+      } catch (e2) {
+        if (e2.message === "NETWORK") {
+          const local =
+            typeof window !== "undefined" &&
+            (window.location.hostname === "127.0.0.1" ||
+              window.location.hostname === "localhost");
+          throw new Error(
+            local
+              ? "网络连接失败，请确认本机后端已启动（127.0.0.1:8000）后重试"
+              : "网络连接失败，请确认服务器后端服务正常，或稍后重试"
+          );
+        }
+        throw e2;
+      }
+    }
+    throw e;
   }
 }
 

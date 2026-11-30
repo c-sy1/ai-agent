@@ -1,15 +1,19 @@
 [Unit]
 Description=Apex AI backend (uvicorn)
-After=network.target
+After=network-online.target
+Wants=network-online.target
 
 [Service]
 Type=simple
 User=admin
 WorkingDirectory=/opt/apex-ai/backend
 Environment=PATH=/opt/apex-ai/backend/.venv/bin:/usr/bin
-ExecStart=/opt/apex-ai/backend/.venv/bin/python -m uvicorn main:app --host 0.0.0.0 --port 8000
+# keep-alive 拉长，减少长对话过程中被中间网络掐断
+ExecStart=/opt/apex-ai/backend/.venv/bin/python -m uvicorn main:app --host 0.0.0.0 --port 8000 --timeout-keep-alive 75
 Restart=always
-RestartSec=3
+RestartSec=2
+TimeoutStopSec=20
+KillMode=mixed
 StandardOutput=journal
 StandardError=journal
 

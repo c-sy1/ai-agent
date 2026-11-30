@@ -42,13 +42,21 @@ if [[ -f "$APP_DIR/deploy/apex-ai.service" ]]; then
   sudo systemctl daemon-reload
   sudo systemctl enable apex-ai.service >/dev/null 2>&1 || true
 fi
-pkill -f "uvicorn main:app" || true
-sleep 1
+# 只走 systemd 重启，避免 pkill 强杀导致正在聊天的连接全部 Failed to fetch
 sudo systemctl restart apex-ai.service
-sleep 2
+for i in 1 2 3 4 5 6 7 8 9 10; do
+  if curl -fsS "http://127.0.0.1:8000/api/health" >/dev/null 2>&1; then
+    echo "health:ok (attempt $i)"
+    break
+  fi
+  sleep 1
+  if [[ "$i" -eq 10 ]]; then
+    echo "health:fail after restart"
+    sudo systemctl --no-pager --full status apex-ai.service || true
+  fi
+done
 sudo systemctl --no-pager --full status apex-ai.service || true
 
 echo "[5/5] 部署完成"
 echo "日志：journalctl -u apex-ai -f"
 echo "访问：http://公网IP:8000 （安全组放行 8000）"
-curl -s -o /dev/null -w "health:%{http_code}\n" http://127.0.0.1:8000/ || true
