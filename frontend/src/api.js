@@ -167,7 +167,7 @@ export const api = {
     request("/api/chat", {
       method: "POST",
       body: JSON.stringify(body),
-      timeoutMs: 180000,
+      timeoutMs: 300000,
     }),
   mapConfig: () => request("/api/map/config"),
   mapPlaces: () => request("/api/map/places"),
@@ -181,13 +181,13 @@ export const api = {
     request(`/api/tools/${id}/invoke`, {
       method: "POST",
       body: JSON.stringify(body),
-      timeoutMs: 180000,
+      timeoutMs: 300000,
     }),
   generateMedia: (body) =>
     request("/api/media/generate", {
       method: "POST",
       body: JSON.stringify(body),
-      timeoutMs: 180000,
+      timeoutMs: 300000,
     }),
   vipPackages: () => request("/api/vip/packages"),
   vipStatus: (userId) => request(`/api/vip/status?user_id=${userId}`),

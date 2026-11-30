@@ -7,6 +7,12 @@ function needsPhoto(tool) {
   return /照片|拍照|修图|修复|药品/.test(s);
 }
 
+/** 照片修复：可涂抹蒙版；药品查询等只上传识别，不走修图文案 */
+function isPhotoEditTool(tool) {
+  const s = `${tool?.name || ""}${tool?.description || ""}`;
+  return /修图|修复|消除路人|滤镜/.test(s) && !/药品/.test(s);
+}
+
 export default function ToolPanel({ tool, onClose }) {
   const [input, setInput] = useState("");
   const [output, setOutput] = useState("");
@@ -20,6 +26,7 @@ export default function ToolPanel({ tool, onClose }) {
   const [error, setError] = useState("");
   const [brush, setBrush] = useState(28);
   const photoRequired = needsPhoto(tool);
+  const photoEdit = isPhotoEditTool(tool);
   const imgRef = useRef(null);
   const canvasRef = useRef(null);
   const drawing = useRef(false);
@@ -130,13 +137,18 @@ export default function ToolPanel({ tool, onClose }) {
       setError("请先登录");
       return;
     }
-    if (photoRequired && !imageBase64) {
+    if (photoEdit && !imageBase64) {
       setError("请先上传照片");
       return;
     }
-    const needMask = /去掉|删除|消除|去除|路人|擦除|移除/.test(input || "");
+    if (photoRequired && !photoEdit && !imageBase64 && !input.trim()) {
+      setError("请上传药品包装照片，或填写药品名称");
+      return;
+    }
+    const needMask =
+      photoEdit && /去掉|删除|消除|去除|路人|擦除|移除/.test(input || "");
     let mask;
-    if (photoRequired && canvasRef.current) {
+    if (photoEdit && canvasRef.current) {
       // 仅当画布上有涂抹（非纯黑）时才传蒙版
       const c = canvasRef.current;
       const ctx = c.getContext("2d");
@@ -150,7 +162,7 @@ export default function ToolPanel({ tool, onClose }) {
       }
       if (painted) mask = c.toDataURL("image/png");
     }
-    if (photoRequired && needMask && !mask) {
+    if (photoEdit && needMask && !mask) {
       setError("去掉路人/物体请先涂抹要改的区域；提亮、加高光等不必涂抹");
       return;
     }
@@ -213,63 +225,83 @@ export default function ToolPanel({ tool, onClose }) {
 
         {photoRequired && (
           <>
-            <label className="tool-modal-label">上传照片</label>
+            <label className="tool-modal-label">
+              {photoEdit ? "上传照片" : "上传药品包装照片"}
+            </label>
             <div className="tool-upload">
               <input type="file" accept="image/*" onChange={onPickFile} />
               {preview ? (
-                <>
-                  <p className="profile-desc" style={{ margin: "8px 0" }}>
-                    去掉路人/物体：请涂抹要改的区域。提亮、加高光、滤镜：不用涂抹，直接写需求即可。
-                  </p>
-                  <div className="mask-stage">
+                photoEdit ? (
+                  <>
+                    <p className="profile-desc" style={{ margin: "8px 0" }}>
+                      去掉路人/物体：请涂抹要改的区域。提亮、加高光、滤镜：不用涂抹，直接写需求即可。
+                    </p>
+                    <div className="mask-stage">
+                      <img
+                        ref={imgRef}
+                        src={preview}
+                        alt="预览"
+                        className="tool-upload-preview"
+                        onLoad={syncCanvasSize}
+                        draggable={false}
+                      />
+                      <canvas
+                        ref={canvasRef}
+                        className="mask-canvas"
+                        onPointerDown={onPointerDown}
+                        onPointerMove={onPointerMove}
+                        onPointerUp={onPointerUp}
+                        onPointerLeave={onPointerUp}
+                      />
+                    </div>
+                    <div className="mask-toolbar">
+                      <label>
+                        笔刷
+                        <input
+                          type="range"
+                          min={12}
+                          max={64}
+                          value={brush}
+                          onChange={(e) => setBrush(Number(e.target.value))}
+                        />
+                      </label>
+                      <button type="button" className="chip" onClick={clearMask}>
+                        清除涂抹
+                      </button>
+                    </div>
+                  </>
+                ) : (
+                  <>
                     <img
-                      ref={imgRef}
                       src={preview}
-                      alt="预览"
+                      alt="药品包装预览"
                       className="tool-upload-preview"
-                      onLoad={syncCanvasSize}
                       draggable={false}
                     />
-                    <canvas
-                      ref={canvasRef}
-                      className="mask-canvas"
-                      onPointerDown={onPointerDown}
-                      onPointerMove={onPointerMove}
-                      onPointerUp={onPointerUp}
-                      onPointerLeave={onPointerUp}
-                    />
-                  </div>
-                  <div className="mask-toolbar">
-                    <label>
-                      笔刷
-                      <input
-                        type="range"
-                        min={12}
-                        max={64}
-                        value={brush}
-                        onChange={(e) => setBrush(Number(e.target.value))}
-                      />
-                    </label>
-                    <button type="button" className="chip" onClick={clearMask}>
-                      清除涂抹
-                    </button>
-                  </div>
-                </>
+                    <p className="profile-desc" style={{ margin: "8px 0 0" }}>
+                      已选择包装图。也可在下方补充药品名称或想了解的问题（可选）。
+                    </p>
+                  </>
+                )
               ) : (
                 <p className="profile-desc" style={{ margin: "8px 0 0" }}>
-                  必须上传原图；去路人请涂抹要改的区域
+                  {photoEdit
+                    ? "必须上传原图；去路人请涂抹要改的区域"
+                    : "请上传清晰的药品包装或说明书照片，便于识别成分与注意事项"}
                 </p>
               )}
             </div>
           </>
         )}
 
-        <label className="tool-modal-label">{photoRequired ? "修复需求" : "输入"}</label>
+        <label className="tool-modal-label">
+          {photoEdit ? "修复需求" : photoRequired ? "补充说明（可选）" : "输入"}
+        </label>
         <textarea
           className="tool-modal-input"
           rows={4}
           placeholder={
-            photoRequired
+            photoEdit
               ? "例如：去掉涂抹区域中的路人和车辆，用街道背景自然填补"
               : tool.input_placeholder || "请输入你的需求…"
           }
@@ -279,7 +311,13 @@ export default function ToolPanel({ tool, onClose }) {
 
         <div className="tool-modal-actions">
           <button type="button" className="btn-primary" onClick={run} disabled={loading}>
-            {loading ? (photoRequired ? "局部修图中，约需 10～30 秒…" : "AI 生成中…") : "立即生成"}
+            {loading
+              ? photoEdit
+                ? "局部修图中，约需 10～30 秒…"
+                : "AI 生成中…"
+              : photoRequired && !photoEdit
+                ? "开始识别"
+                : "立即生成"}
           </button>
           {output && (
             <button type="button" className="chip" onClick={copy}>
@@ -304,7 +342,7 @@ export default function ToolPanel({ tool, onClose }) {
           </div>
         )}
 
-        {photoRequired && preview && mediaUrl && (
+        {photoEdit && preview && mediaUrl && (
           <div className="tool-compare" style={{ marginTop: 12 }}>
             <div>
               <label className="tool-modal-label">原图</label>
@@ -316,7 +354,7 @@ export default function ToolPanel({ tool, onClose }) {
             </div>
           </div>
         )}
-        {!photoRequired && mediaUrl && (
+        {!photoEdit && mediaUrl && (
           <div style={{ marginTop: 12 }}>
             <label className="tool-modal-label">效果图</label>
             <img src={mediaUrl} alt="生成结果" className="tool-upload-preview" />

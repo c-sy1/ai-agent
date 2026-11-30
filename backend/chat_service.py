@@ -233,7 +233,7 @@ def _llm_reply(
         messages.append({"role": role, "content": content})
     messages.append({"role": "user", "content": question})
 
-    timeout = httpx.Timeout(20.0, read=float(os.getenv("QIANWEN_READ_TIMEOUT", "120")))
+    timeout = httpx.Timeout(20.0, read=float(os.getenv("QIANWEN_READ_TIMEOUT", "240")))
     try:
         with httpx.Client(timeout=timeout) as client:
             resp = client.post(

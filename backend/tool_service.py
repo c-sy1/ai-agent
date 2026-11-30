@@ -27,13 +27,22 @@ DRAWING_TOOLS = {"AI灵魂画手", "幻彩画匠"}
 PPT_TOOLS = {"PPT狂飙"}
 MAP_TOOLS = {"地图工具"}
 ROUTE_TOOLS = {"行程规划", "文旅路线规划"}
-PHOTO_KEYWORDS = ("照片", "拍照", "修图", "修复", "药品")
+PHOTO_EDIT_KEYWORDS = ("修图", "修复", "消除路人", "照片修复", "滤镜")
+MEDICINE_KEYWORDS = ("药品",)
 
 
-def _needs_photo(tool: Tool) -> bool:
+def _is_photo_edit(tool: Tool) -> bool:
     name = tool.name or ""
     desc = tool.description or ""
-    return any(k in name or k in desc for k in PHOTO_KEYWORDS)
+    if any(k in name or k in desc for k in MEDICINE_KEYWORDS):
+        return False
+    return any(k in name or k in desc for k in PHOTO_EDIT_KEYWORDS)
+
+
+def _is_medicine(tool: Tool) -> bool:
+    name = tool.name or ""
+    desc = tool.description or ""
+    return any(k in name or k in desc for k in MEDICINE_KEYWORDS)
 
 
 def run_tool(
@@ -53,11 +62,37 @@ def run_tool(
         raise ValueError("工具不存在")
 
     text = (user_input or "").strip()
+    upload_url = None
+
+    if _is_medicine(tool):
+        if not (image_base64 or "").strip() and not text:
+            raise ValueError("请上传药品包装照片，或填写药品名称后再查询")
+        if (image_base64 or "").strip():
+            upload_url = save_upload_image(image_base64)
+        require_and_consume(db, user, "chat")
+        system = tool.system_prompt or (
+            f"你是「{tool.name}」助手。{tool.description} 用结构化中文输出，简洁实用。"
+        )
+        ask = text or "请根据包装照片说明可能药品信息"
+        if upload_url:
+            ask = (
+                f"{ask}\n\n（用户已上传药品包装/说明书照片：{upload_url}。"
+                "请结合常见说明书口径给出科普说明，并强调以实物说明书与医嘱为准。）"
+            )
+        result = generate_reply(ask, system, tool_name=tool.name)
+        return {
+            "tool_id": tool.id,
+            "tool_name": tool.name,
+            "input": text or "包装照片识别",
+            "output": result,
+            "upload_url": upload_url,
+            "media_type": "text",
+        }
+
     if not text:
         raise ValueError("请输入内容后再生成")
 
-    upload_url = None
-    if _needs_photo(tool):
+    if _is_photo_edit(tool):
         if not (image_base64 or "").strip():
             raise ValueError("请先上传照片，再描述要如何修复/处理")
         upload_url = save_upload_image(image_base64)

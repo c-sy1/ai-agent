@@ -1,6 +1,11 @@
 name: Deploy to Aliyun ECS
 
-# 在轻量服务器本机跑（self-hosted），避免 GitHub 国外 IP 被拦 SSH
+# 普通云服务器：GitHub 官方 Runner 通过 SSH 登录机器执行 deploy.sh
+# 仓库 Settings → Secrets and variables → Actions 需配置：
+#   ECS_HOST      公网 IP，如 39.106.162.243
+#   ECS_USER      SSH 用户，如 root 或 admin
+#   ECS_SSH_KEY   私钥全文（含 -----BEGIN ... PRIVATE KEY-----）
+#   ECS_PORT      可选，默认 22
 on:
   push:
     branches: [master, main]
@@ -8,12 +13,25 @@ on:
 
 jobs:
   deploy:
-    runs-on: self-hosted
+    runs-on: ubuntu-latest
     steps:
-      - name: Pull and restart
-        run: |
-          set -e
-          cd /opt/apex-ai
-          git remote set-url origin https://github.com/c-sy1/ai-agent.git
-          chmod +x deploy.sh
-          bash deploy.sh
+      - name: Deploy over SSH
+        uses: appleboy/ssh-action@v1.2.0
+        with:
+          host: ${{ secrets.ECS_HOST }}
+          username: ${{ secrets.ECS_USER }}
+          key: ${{ secrets.ECS_SSH_KEY }}
+          port: ${{ secrets.ECS_PORT || 22 }}
+          script_stop: true
+          command_timeout: 30m
+          script: |
+            set -e
+            APP_DIR=/opt/apex-ai
+            if [ ! -d "$APP_DIR/.git" ]; then
+              sudo mkdir -p "$APP_DIR"
+              sudo chown -R "$USER:$USER" "$APP_DIR"
+              git clone https://github.com/c-sy1/ai-agent.git "$APP_DIR"
+            fi
+            cd "$APP_DIR"
+            chmod +x deploy.sh
+            bash deploy.sh

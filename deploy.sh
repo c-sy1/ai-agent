@@ -13,28 +13,42 @@ git reset --hard origin/master
 git clean -fd -e backend/.env -e backend/keys -e backend/apex_ai.db -e backend/.venv -e frontend/node_modules
 
 
-echo "[2/4] 构建前端"
+echo "[2/5] Python 依赖"
+cd "$APP_DIR/backend"
+if [[ ! -d .venv ]]; then
+  python3 -m venv .venv
+fi
+# shellcheck disable=SC1091
+source .venv/bin/activate
+pip install -q -r requirements.txt
+if [[ ! -f .env && -f .env.example ]]; then
+  cp .env.example .env
+  echo "已生成 backend/.env，请按需填写密钥"
+fi
+
+echo "[3/5] 构建前端"
 cd "$APP_DIR/frontend"
 npm config set registry https://registry.npmmirror.com
 npm install
 npm run build
 
-echo "[3/4] 重启后端（systemd）"
+echo "[4/5] 安装/重启 systemd 服务（普通云服务器同样用这套）"
 cd "$APP_DIR/backend"
-# 首次或更新后安装/刷新 unit
+RUN_USER="${SUDO_USER:-${USER:-root}}"
 if [[ -f "$APP_DIR/deploy/apex-ai.service" ]]; then
-  sudo cp "$APP_DIR/deploy/apex-ai.service" /etc/systemd/system/apex-ai.service
+  # 按当前登录用户写入 unit，兼容 root / admin 等
+  sed "s/^User=.*/User=${RUN_USER}/" "$APP_DIR/deploy/apex-ai.service" \
+    | sudo tee /etc/systemd/system/apex-ai.service >/dev/null
   sudo systemctl daemon-reload
   sudo systemctl enable apex-ai.service >/dev/null 2>&1 || true
 fi
-# 停掉旧的 nohup 进程，改由 systemd 托管
 pkill -f "uvicorn main:app" || true
 sleep 1
 sudo systemctl restart apex-ai.service
 sleep 2
 sudo systemctl --no-pager --full status apex-ai.service || true
 
-echo "[4/4] 部署完成"
-echo "日志：journalctl -u apex-ai -f  或  /tmp/apex-ai.log"
-echo "访问：http://39.106.162.243:8000"
+echo "[5/5] 部署完成"
+echo "日志：journalctl -u apex-ai -f"
+echo "访问：http://公网IP:8000 （安全组放行 8000）"
 curl -s -o /dev/null -w "health:%{http_code}\n" http://127.0.0.1:8000/ || true
