@@ -8,6 +8,7 @@ export default function AppLayout() {
   const nickname = (user?.nickname || "").trim();
   const displayName = nickname || username;
   const showLoginName = Boolean(nickname && nickname !== username);
+  const isVip = Boolean(user?.is_vip);
 
   const newChat = () => navigate("/chat");
   const logout = () => {
@@ -48,25 +49,34 @@ export default function AppLayout() {
           >
             网页版对话记录
           </NavLink>
+          <NavLink to="/works" className={({ isActive }) => `nav-item${isActive ? " active" : ""}`}>
+            🗂️ 我的作品
+          </NavLink>
         </nav>
-        <NavLink
-          to="/profile"
-          className={({ isActive }) => `user-bar user-bar-link${isActive ? " active" : ""}`}
-          title="进入个人主页"
-        >
-          <div className="avatar">{displayName.slice(0, 1)}</div>
-          <div className="user-meta">
-            <span className="user-display">{displayName}</span>
-            {showLoginName ? (
-              <span className="user-login">@{username}</span>
-            ) : (
-              <span className="user-login">个人主页</span>
-            )}
-          </div>
-        </NavLink>
-        <button type="button" className="logout-btn" style={{ margin: "8px 12px 16px" }} onClick={logout}>
-          退出登录
-        </button>
+
+        <div className="user-menu-wrap">
+          <NavLink
+            to="/profile"
+            className={({ isActive }) => `user-bar user-bar-link${isActive ? " active" : ""}`}
+            title="进入个人中心"
+          >
+            <div className="avatar">{displayName.slice(0, 1)}</div>
+            <div className="user-meta">
+              <span className="user-display">
+                {displayName}
+                {isVip ? <i className="user-vip-dot">VIP</i> : null}
+              </span>
+              {showLoginName ? (
+                <span className="user-login">@{username}</span>
+              ) : (
+                <span className="user-login">个人中心</span>
+              )}
+            </div>
+          </NavLink>
+          <button type="button" className="sidebar-logout" onClick={logout}>
+            退出
+          </button>
+        </div>
       </aside>
       <div className="main-area">
         <Outlet />

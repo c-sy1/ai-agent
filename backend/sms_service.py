@@ -1,4 +1,4 @@
-"""短信：验证码与通知分开。已配阿里云 Dysmsapi 时真发；否则演示模式回显验证码。"""
+"""短信：优先阿里云「号码认证·短信认证」(个人实名可用)；否则旧版短信服务；都未配则演示。"""
 from __future__ import annotations
 
 import base64
@@ -26,17 +26,17 @@ RESEND_GAP = timedelta(seconds=60)
 MFA_TTL = timedelta(minutes=30)
 MAX_CODE_FAILS = 5
 
-# 带 6 位数字，只用于身份校验
 CODE_SCENES = {
     "register": "注册",
     "phone_login": "手机号登录",
     "reset_password": "找回密码",
     "bind_phone": "绑定手机号",
+    "change_phone_old": "验证原手机号",
+    "change_phone_new": "绑定新手机号",
     "pay_confirm": "支付下单确认",
     "admin_mfa": "管理员二次验证",
 }
 
-# 不带验证码，只发提醒
 NOTICE_SCENES = {
     "vip_opened": "会员开通",
     "remote_login": "异地登录",
@@ -52,7 +52,24 @@ def _reload_sms_env() -> None:
     load_dotenv(override=True)
 
 
-def sms_configured() -> bool:
+def _ak_pair() -> tuple[str, str]:
+    """号码认证可与短信服务共用 AccessKey；优先读 PNVS_*。"""
+    _reload_sms_env()
+    ak = (os.getenv("PNVS_ACCESS_KEY_ID") or os.getenv("SMS_ACCESS_KEY_ID") or "").strip()
+    sk = (os.getenv("PNVS_ACCESS_KEY_SECRET") or os.getenv("SMS_ACCESS_KEY_SECRET") or "").strip()
+    return ak, sk
+
+
+def pnvs_configured() -> bool:
+    """号码认证·短信认证：个人实名可用，赠送签名+模板。"""
+    ak, sk = _ak_pair()
+    sign = (os.getenv("PNVS_SIGN_NAME") or "").strip()
+    tpl = (os.getenv("PNVS_TEMPLATE_CODE") or "").strip()
+    return bool(ak and sk and sign and tpl)
+
+
+def dysms_configured() -> bool:
+    """传统短信服务：通常要企业资质。"""
     _reload_sms_env()
     return bool(
         (os.getenv("SMS_ACCESS_KEY_ID") or "").strip()
@@ -62,15 +79,30 @@ def sms_configured() -> bool:
     )
 
 
+def sms_configured() -> bool:
+    return pnvs_configured() or dysms_configured()
+
+
 def sms_demo_mode() -> bool:
+    """仅当 SMS_DEMO=true，或未显式关闭且未配置网关时，走演示。
+    SMS_DEMO=false 且未配齐 PNVS/短信密钥时不回落演示，发送时会报错提示配置。"""
     _reload_sms_env()
     flag = (os.getenv("SMS_DEMO") or "").strip().lower()
     if flag in ("1", "true", "yes", "on"):
         return True
     if flag in ("0", "false", "no", "off"):
-        return not sms_configured()
-    # 没配齐阿里云参数时默认演示
+        return False
     return not sms_configured()
+
+
+def sms_provider() -> str:
+    if sms_demo_mode():
+        return "demo"
+    if pnvs_configured():
+        return "pnvs"
+    if dysms_configured():
+        return "aliyun"
+    return "demo"
 
 
 def _percent_encode(value: str) -> str:
@@ -86,8 +118,128 @@ def _aliyun_sign(params: dict, secret: str) -> str:
     return base64.b64encode(digest).decode("utf-8")
 
 
+def _aliyun_rpc_get(host: str, params: dict) -> dict:
+    ak, sk = _ak_pair()
+    if not (ak and sk):
+        raise HTTPException(status_code=503, detail="未配置阿里云 AccessKey")
+    base = {
+        "SignatureMethod": "HMAC-SHA1",
+        "SignatureNonce": uuid.uuid4().hex,
+        "SignatureVersion": "1.0",
+        "AccessKeyId": ak,
+        "Timestamp": datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "Format": "JSON",
+        **params,
+    }
+    base["Signature"] = _aliyun_sign(base, sk)
+    url = f"https://{host}/?" + "&".join(
+        f"{_percent_encode(k)}={_percent_encode(v)}" for k, v in base.items()
+    )
+    try:
+        with httpx.Client(timeout=15.0) as client:
+            resp = client.get(url)
+            return resp.json()
+    except Exception as e:
+        raise HTTPException(status_code=502, detail=f"短信网关请求失败：{e}") from e
+
+
+def _pnvs_template_for_scene(scene: str) -> str:
+    """按场景选用系统赠送模板 CODE。
+    官方：100001登录 100002改绑 100003重置密码 100004绑新号 100005验证绑定。
+    """
+    _reload_sms_env()
+    default = (os.getenv("PNVS_TEMPLATE_CODE") or "100001").strip()
+    mapping = {
+        "phone_login": os.getenv("PNVS_TEMPLATE_LOGIN") or default,
+        "register": os.getenv("PNVS_TEMPLATE_LOGIN") or default,
+        "bind_phone": os.getenv("PNVS_TEMPLATE_BIND") or "100004",
+        "change_phone_new": os.getenv("PNVS_TEMPLATE_BIND") or "100004",
+        "change_phone_old": os.getenv("PNVS_TEMPLATE_VERIFY")
+        or os.getenv("PNVS_TEMPLATE_CHANGE")
+        or "100005",
+        "admin_mfa": os.getenv("PNVS_TEMPLATE_VERIFY") or "100005",
+        "reset_password": os.getenv("PNVS_TEMPLATE_RESET") or "100003",
+        "pay_confirm": os.getenv("PNVS_TEMPLATE_PAY") or "100005",
+    }
+    return (mapping.get(scene) or default).strip() or "100001"
+
+
+def _send_pnvs_verify_code(phone: str, *, scene: str) -> str:
+    """发送号码认证验证码；返回系统生成的验证码（若接口回传），否则空串。"""
+    _reload_sms_env()
+    sign_name = (os.getenv("PNVS_SIGN_NAME") or "").strip()
+    template_code = _pnvs_template_for_scene(scene or "phone_login")
+    scheme = (os.getenv("PNVS_SCHEME_NAME") or "").strip()
+    code_len = max(4, min(8, int(os.getenv("PNVS_CODE_LENGTH") or "6")))
+    valid_sec = max(60, int(os.getenv("PNVS_VALID_TIME") or "300"))
+
+    # 赠送模板通常含 code / min；用 ##code## 让阿里云生成并可 CheckSmsVerifyCode
+    template_param = json.dumps({"code": "##code##", "min": str(max(1, valid_sec // 60))}, ensure_ascii=False)
+    params = {
+        "Action": "SendSmsVerifyCode",
+        "Version": "2017-05-25",
+        "RegionId": (os.getenv("PNVS_REGION_ID") or os.getenv("SMS_REGION_ID") or "cn-hangzhou").strip(),
+        "PhoneNumber": phone,
+        "SignName": sign_name,
+        "TemplateCode": template_code,
+        "TemplateParam": template_param,
+        "CodeLength": str(code_len),
+        "CodeType": "1",
+        "ValidTime": str(valid_sec),
+        "Interval": "60",
+        "DuplicatePolicy": "1",
+        "ReturnVerifyCode": "true",
+        "CountryCode": "86",
+        "OutId": (scene or "login")[:64],
+    }
+    if scheme:
+        params["SchemeName"] = scheme[:20]
+
+    data = _aliyun_rpc_get("dypnsapi.aliyuncs.com", params)
+    code = str(data.get("Code") or "")
+    if code != "OK":
+        msg = data.get("Message") or code or "发送失败"
+        hint = ""
+        if "签名" in str(msg) or "模版" in str(msg) or "模板" in str(msg):
+            hint = (
+                f"（当前 SignName={sign_name!r} TemplateCode={template_code!r}；"
+                "请到号码认证控制台复制最新赠送签名，旧签名「阿里云」等已停用）"
+            )
+        raise HTTPException(status_code=502, detail=f"短信认证发送失败：{msg}{hint}")
+    model = data.get("Model") or {}
+    if isinstance(model, dict):
+        return str(model.get("VerifyCode") or "").strip()
+    return ""
+
+
+def _check_pnvs_verify_code(phone: str, code: str, *, scene: str) -> bool:
+    _reload_sms_env()
+    scheme = (os.getenv("PNVS_SCHEME_NAME") or "").strip()
+    params = {
+        "Action": "CheckSmsVerifyCode",
+        "Version": "2017-05-25",
+        "RegionId": (os.getenv("PNVS_REGION_ID") or os.getenv("SMS_REGION_ID") or "cn-hangzhou").strip(),
+        "PhoneNumber": phone,
+        "VerifyCode": code,
+        "CountryCode": "86",
+        "OutId": (scene or "login")[:64],
+        "CaseAuthPolicy": "1",
+    }
+    if scheme:
+        params["SchemeName"] = scheme[:20]
+    data = _aliyun_rpc_get("dypnsapi.aliyuncs.com", params)
+    if str(data.get("Code") or "") != "OK":
+        msg = data.get("Message") or data.get("Code") or "核验失败"
+        raise HTTPException(status_code=502, detail=f"短信认证核验失败：{msg}")
+    model = data.get("Model") or {}
+    result = ""
+    if isinstance(model, dict):
+        result = str(model.get("VerifyResult") or "").upper()
+    return result == "PASS"
+
+
 def _send_aliyun_sms(phone: str, template_code: str, template_param: dict) -> None:
-    """调用阿里云短信 SendSms。失败抛 HTTPException。"""
+    """传统短信服务 SendSms（需企业资质）。"""
     _reload_sms_env()
     access_key = (os.getenv("SMS_ACCESS_KEY_ID") or "").strip()
     access_secret = (os.getenv("SMS_ACCESS_KEY_SECRET") or "").strip()
@@ -96,12 +248,6 @@ def _send_aliyun_sms(phone: str, template_code: str, template_param: dict) -> No
         raise HTTPException(status_code=503, detail="短信服务未配置完整，请检查 .env")
 
     params = {
-        "SignatureMethod": "HMAC-SHA1",
-        "SignatureNonce": uuid.uuid4().hex,
-        "SignatureVersion": "1.0",
-        "AccessKeyId": access_key,
-        "Timestamp": datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ"),
-        "Format": "JSON",
         "Action": "SendSms",
         "Version": "2017-05-25",
         "RegionId": (os.getenv("SMS_REGION_ID") or "cn-hangzhou").strip(),
@@ -110,9 +256,22 @@ def _send_aliyun_sms(phone: str, template_code: str, template_param: dict) -> No
         "TemplateCode": template_code,
         "TemplateParam": json.dumps(template_param, ensure_ascii=False),
     }
-    params["Signature"] = _aliyun_sign(params, access_secret)
+    # 使用独立 AK（传统短信）
+    _reload_sms_env()
+    raw_ak = (os.getenv("SMS_ACCESS_KEY_ID") or "").strip()
+    raw_sk = (os.getenv("SMS_ACCESS_KEY_SECRET") or "").strip()
+    base = {
+        "SignatureMethod": "HMAC-SHA1",
+        "SignatureNonce": uuid.uuid4().hex,
+        "SignatureVersion": "1.0",
+        "AccessKeyId": raw_ak,
+        "Timestamp": datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "Format": "JSON",
+        **params,
+    }
+    base["Signature"] = _aliyun_sign(base, raw_sk)
     url = "https://dysmsapi.aliyuncs.com/?" + "&".join(
-        f"{_percent_encode(k)}={_percent_encode(v)}" for k, v in params.items()
+        f"{_percent_encode(k)}={_percent_encode(v)}" for k, v in base.items()
     )
     try:
         with httpx.Client(timeout=15.0) as client:
@@ -127,23 +286,29 @@ def _send_aliyun_sms(phone: str, template_code: str, template_param: dict) -> No
         raise HTTPException(status_code=502, detail=f"短信发送失败：{msg}")
 
 
-def _dispatch_sms(phone: str, *, kind: str, code: str = "", content: str = "") -> None:
+def _dispatch_sms(phone: str, *, kind: str, code: str = "", content: str = "", scene: str = "") -> str:
+    """返回可能由网关生成的验证码。"""
     if sms_demo_mode():
-        return
+        return code
     if kind == "code":
-        tpl = (os.getenv("SMS_TEMPLATE_CODE") or "").strip()
-        # 模板变量名默认 code；可在 .env 改 SMS_TEMPLATE_PARAM_KEY
-        key = (os.getenv("SMS_TEMPLATE_PARAM_KEY") or "code").strip() or "code"
-        _send_aliyun_sms(phone, tpl, {key: code})
-        return
+        if pnvs_configured():
+            return _send_pnvs_verify_code(phone, scene=scene or "phone_login")
+        if dysms_configured():
+            tpl = (os.getenv("SMS_TEMPLATE_CODE") or "").strip()
+            key = (os.getenv("SMS_TEMPLATE_PARAM_KEY") or "code").strip() or "code"
+            _send_aliyun_sms(phone, tpl, {key: code})
+            return code
+        raise HTTPException(
+            status_code=503,
+            detail="短信未配置：请在 backend/.env 填写 PNVS_ACCESS_KEY_ID/SECRET、PNVS_SIGN_NAME、PNVS_TEMPLATE_CODE（控制台赠送签名+模板，登录常用 100001）",
+        )
 
-    # 通知短信：优先专用模板；没有则跳过真发（仍写库便于演示）
     tpl = (os.getenv("SMS_NOTICE_TEMPLATE_CODE") or "").strip()
-    if not tpl:
-        return
+    if not tpl or not dysms_configured():
+        return ""
     key = (os.getenv("SMS_NOTICE_PARAM_KEY") or "content").strip() or "content"
-    # 通知模板变量通常较短，截断避免超长拒收
     _send_aliyun_sms(phone, tpl, {key: (content or "")[:40]})
+    return ""
 
 
 def normalize_phone(phone: str) -> str:
@@ -183,16 +348,16 @@ def send_code(db: Session, phone: str, scene: str, user_id: int | None = None) -
     if prev and prev.created_at and _now() - prev.created_at < RESEND_GAP and int(prev.used or 0) == 0:
         raise HTTPException(status_code=429, detail="验证码已发送，请 60 秒后再试")
 
-    code = f"{random.randint(0, 999999):06d}"
+    local_code = f"{random.randint(0, 999999):06d}"
     label = CODE_SCENES[scene]
-    content = f"【Apex AI】验证码 {code}，5 分钟内有效，用于{label}。请勿泄露给他人。"
+    content = f"【Apex AI】验证码已发送，5 分钟内有效，用于{label}。"
     row = SmsLog(
         phone=phone,
         user_id=user_id,
         kind="code",
         scene=scene,
         content=content,
-        code=code,
+        code=local_code,
         used=0,
         fail_count=0,
     )
@@ -200,21 +365,25 @@ def send_code(db: Session, phone: str, scene: str, user_id: int | None = None) -
     db.commit()
     db.refresh(row)
     try:
-        _dispatch_sms(phone, kind="code", code=code)
+        gateway_code = _dispatch_sms(phone, kind="code", code=local_code, scene=scene)
+        if gateway_code:
+            row.code = gateway_code
+            db.commit()
     except HTTPException:
-        # 真发失败：作废本条，避免用户用未送达的码
         row.used = 1
         db.commit()
         raise
+
+    provider = sms_provider()
     data = {
         "phone": mask_phone(phone),
         "scene": scene,
         "kind": "code",
-        "demo": sms_demo_mode(),
-        "provider": "demo" if sms_demo_mode() else "aliyun",
+        "demo": provider == "demo",
+        "provider": provider,
     }
-    if sms_demo_mode():
-        data["demo_code"] = code
+    if provider == "demo":
+        data["demo_code"] = row.code
     return data
 
 
@@ -246,15 +415,46 @@ def send_notice(
         try:
             _dispatch_sms(phone, kind="notice", content=text)
         except HTTPException:
-            # 通知失败不阻断主流程
             pass
 
 
 def verify_code(db: Session, phone: str, scene: str, code: str) -> None:
     phone = normalize_phone(phone)
     submitted = (code or "").strip()
-    if not re.fullmatch(r"\d{6}", submitted):
-        raise HTTPException(status_code=400, detail="请输入 6 位短信验证码")
+    if not re.fullmatch(r"\d{4,8}", submitted):
+        raise HTTPException(status_code=400, detail="请输入短信验证码")
+
+    # 号码认证：优先走阿里云核验（系统生成码）
+    if not sms_demo_mode() and pnvs_configured():
+        row = _latest_code(db, phone, scene)
+        if row is None or int(row.used or 0) == 1:
+            raise HTTPException(status_code=400, detail="请先获取短信验证码")
+        if row.created_at and _now() - row.created_at > CODE_TTL:
+            row.used = 1
+            db.commit()
+            raise HTTPException(status_code=400, detail="验证码已过期，请重新获取")
+        if int(row.fail_count or 0) >= MAX_CODE_FAILS:
+            row.used = 1
+            db.commit()
+            raise HTTPException(status_code=400, detail="验证码错误次数过多，请重新获取")
+        try:
+            ok = _check_pnvs_verify_code(phone, submitted, scene=scene)
+        except HTTPException:
+            row.fail_count = int(row.fail_count or 0) + 1
+            db.commit()
+            raise
+        if not ok:
+            # 兼容：若接口回传了 VerifyCode 存本地，也允许本地比对
+            if row.code and row.code == submitted:
+                ok = True
+            else:
+                row.fail_count = int(row.fail_count or 0) + 1
+                db.commit()
+                raise HTTPException(status_code=400, detail="验证码不正确")
+        row.used = 1
+        db.commit()
+        return
+
     row = _latest_code(db, phone, scene)
     if row is None or int(row.used or 0) == 1:
         raise HTTPException(status_code=400, detail="请先获取短信验证码")

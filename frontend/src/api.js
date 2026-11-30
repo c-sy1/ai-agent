@@ -109,6 +109,12 @@ export const api = {
     request("/api/password/reset", { method: "POST", body: JSON.stringify(body) }),
   bindPhone: (body) =>
     request("/api/users/phone/bind", { method: "POST", body: JSON.stringify(body) }),
+  changePhone: (body) =>
+    request("/api/users/phone/change", { method: "POST", body: JSON.stringify(body) }),
+  bindEmail: (body) =>
+    request("/api/users/email/bind", { method: "POST", body: JSON.stringify(body) }),
+  unbindEmail: () =>
+    request("/api/users/email/unbind", { method: "POST", body: "{}" }),
   mySms: () => request("/api/sms/mine"),
   adminMfaStatus: () => request("/api/admin/mfa/status"),
   adminMfaSend: () => request("/api/admin/mfa/send", { method: "POST", body: "{}" }),

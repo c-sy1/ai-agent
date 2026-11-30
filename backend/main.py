@@ -1,4 +1,5 @@
 import os
+import re
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -55,6 +56,7 @@ from knowledge_service import KB_CATEGORIES, ensure_seed_docs, list_docs
 from email_service import (
     EMAIL_SCENES,
     email_configured,
+    is_real_email,
     mask_email,
     normalize_email,
     send_email_code,
@@ -122,17 +124,17 @@ app.mount("/generated", StaticFiles(directory=str(GENERATED_ROOT)), name="genera
 
 
 class RegisterReq(BaseModel):
-    username: str = Field(min_length=3, max_length=32)
-    email: str
+    username: str = ""
+    email: str = ""
     password: str = Field(min_length=6, max_length=72)
     nickname: str = ""
     phone: str = ""
-    sms_code: str = ""  # 兼容旧字段；优先用 email_code
-    email_code: str = ""
+    sms_code: str = ""  # 手机注册验证码
+    email_code: str = ""  # 兼容旧邮箱注册
 
 
 class LoginReq(BaseModel):
-    username: str
+    username: str  # 用户名或手机号
     password: str
 
 
@@ -167,6 +169,17 @@ class ResetPasswordReq(BaseModel):
 class BindPhoneReq(BaseModel):
     phone: str
     sms_code: str
+
+
+class ChangePhoneReq(BaseModel):
+    old_sms_code: str
+    new_phone: str
+    new_sms_code: str
+
+
+class BindEmailReq(BaseModel):
+    email: str
+    email_code: str
 
 
 class AdminMfaReq(BaseModel):
@@ -270,33 +283,72 @@ def _conv_item(r: Conversation) -> dict:
     }
 
 
+def _alloc_username(db: Session, seed: str) -> str:
+    base = re.sub(r"[^a-zA-Z0-9_]", "", (seed or "").strip())[:24] or "user"
+    if len(base) < 3:
+        base = f"u{base}"
+    candidate = base[:32]
+    n = 0
+    while db.query(User).filter(User.username == candidate).first() is not None:
+        n += 1
+        suffix = str(n)
+        candidate = f"{base[: max(1, 32 - len(suffix))]}{suffix}"
+    return candidate
+
+
 @app.post("/api/register")
 def register(req: RegisterReq, db: Session = Depends(get_db)):
-    username = req.username.strip()
-    email = normalize_email(req.email)
-    if not username:
-        raise HTTPException(status_code=400, detail="用户名不能为空")
-    exists = (
-        db.query(User)
-        .filter(or_(User.username == username, User.email == email))
-        .first()
-    )
-    if exists:
-        raise HTTPException(status_code=400, detail="用户名或邮箱已被注册")
+    password = req.password
+    phone_raw = (req.phone or "").strip()
+    email_raw = (req.email or "").strip()
 
+    # 优先：手机号 + 短信验证码注册
+    if phone_raw:
+        phone = assert_phone_free(db, phone_raw)
+        verify_code(db, phone, "register", req.sms_code)
+        username = (req.username or "").strip() or _alloc_username(db, f"u{phone}")
+        if len(username) < 3:
+            raise HTTPException(status_code=400, detail="用户名至少 3 位")
+        email = (
+            normalize_email(email_raw)
+            if email_raw
+            else f"{phone}@users.apex.local"
+        )
+        if db.query(User).filter(or_(User.username == username, User.email == email)).first():
+            raise HTTPException(status_code=400, detail="用户名或邮箱已被注册")
+        user = User(
+            username=username,
+            email=email,
+            password=hash_password(password),
+            nickname=(req.nickname or f"用户{phone[-4:]}").strip()[:50],
+            phone=phone,
+        )
+        db.add(user)
+        try:
+            db.commit()
+        except IntegrityError:
+            db.rollback()
+            raise HTTPException(status_code=400, detail="该手机号或账号已被注册")
+        db.refresh(user)
+        return {"code": 200, "msg": "注册成功", "data": auth_payload_for(user)}
+
+    # 兼容：邮箱注册
+    username = (req.username or "").strip()
+    if not username or len(username) < 3:
+        raise HTTPException(status_code=400, detail="用户名至少 3 位")
+    if not email_raw:
+        raise HTTPException(status_code=400, detail="请填写手机号或邮箱")
+    email = normalize_email(email_raw)
+    if db.query(User).filter(or_(User.username == username, User.email == email)).first():
+        raise HTTPException(status_code=400, detail="用户名或邮箱已被注册")
     code = (req.email_code or req.sms_code or "").strip()
     verify_email_code(db, email, "register", code)
-
-    phone = ""
-    if (req.phone or "").strip():
-        phone = assert_phone_free(db, req.phone)
-
     user = User(
         username=username,
         email=email,
-        password=hash_password(req.password),
+        password=hash_password(password),
         nickname=(req.nickname or username).strip()[:50],
-        phone=phone or None,
+        phone=None,
     )
     db.add(user)
     try:
@@ -305,28 +357,28 @@ def register(req: RegisterReq, db: Session = Depends(get_db)):
         db.rollback()
         raise HTTPException(status_code=400, detail="用户名或邮箱已被注册")
     db.refresh(user)
-    return {
-        "code": 200,
-        "msg": "注册成功",
-        "data": auth_payload_for(user),
-    }
+    return {"code": 200, "msg": "注册成功", "data": auth_payload_for(user)}
 
 
 @app.post("/api/login")
 def login(req: LoginReq, request: Request, db: Session = Depends(get_db)):
-    username = (req.username or "").strip()
+    account = (req.username or "").strip()
     ip = request.client.host if request.client else None
     try:
-        check_login_rate_limit(username, ip)
+        check_login_rate_limit(account, ip)
     except HTTPException as exc:
         if exc.status_code == 429:
             alert_login_attack(db, ip)
         raise
 
-    user = db.query(User).filter(User.username == username).first()
+    if re.fullmatch(r"1\d{10}", account):
+        user = user_by_phone(db, account)
+    else:
+        user = db.query(User).filter(User.username == account).first()
+
     if user is None or not verify_password(req.password, user.password or ""):
-        record_login_failure(username, ip)
-        raise HTTPException(status_code=401, detail="用户名或密码错误")
+        record_login_failure(account, ip)
+        raise HTTPException(status_code=401, detail="账号或密码错误")
     if int(getattr(user, "is_disabled", 0) or 0) == 1:
         raise HTTPException(status_code=403, detail="账号已禁用，请联系管理员")
 
@@ -336,7 +388,7 @@ def login(req: LoginReq, request: Request, db: Session = Depends(get_db)):
         db.commit()
         db.refresh(user)
 
-    clear_login_failures(username, ip)
+    clear_login_failures(account, ip)
     note_remote_login(db, user, ip)
     db.refresh(user)
     return {
@@ -363,7 +415,10 @@ def sms_send(req: SmsSendReq, db: Session = Depends(get_db)):
                 status_code=403,
                 detail="管理员禁止只用短信登录，请使用账号密码，进入后台时再做短信二次验证",
             )
-    if scene == "register" and user_by_phone(db, phone) is not None:
+    if scene == "change_phone_old":
+        if user_by_phone(db, phone) is None:
+            raise HTTPException(status_code=404, detail="该手机号尚未绑定账号")
+    if scene in ("register", "change_phone_new") and user_by_phone(db, phone) is not None:
         raise HTTPException(status_code=400, detail="该手机号已绑定其他账号")
     if scene == "reset_password" and user_by_phone(db, phone) is None:
         raise HTTPException(status_code=404, detail="该手机号尚未绑定账号")
@@ -381,17 +436,36 @@ def email_send(req: EmailSendReq, db: Session = Depends(get_db)):
         raise HTTPException(status_code=400, detail="管理员二次验证请在登录后从后台发送")
     if scene == "email_login":
         target = user_by_email(db, email)
-        if target is None:
-            raise HTTPException(status_code=404, detail="该邮箱尚未注册")
+        if target is None or not is_real_email(getattr(target, "email", None)):
+            raise HTTPException(
+                status_code=404,
+                detail="您暂未绑定邮箱，请登录账号后前往个人中心账号安全页绑定邮箱",
+            )
         if int(getattr(target, "is_admin", 0) or 0) == 1:
             raise HTTPException(
                 status_code=403,
                 detail="管理员禁止只用邮箱验证码登录，请使用账号密码，进入后台再做二次验证",
             )
+    if scene == "bind_email":
+        owner = user_by_email(db, email)
+        # 占用检测在 bind 接口再做；发送前若已被他人占用则提示
+        if owner is not None and is_real_email(owner.email):
+            # 允许给自己换绑同一邮箱重发；此处无 auth，仅拦截明显占用
+            pass
+        taken = (
+            db.query(User)
+            .filter(User.email == email)
+            .first()
+        )
+        if taken is not None and is_real_email(taken.email):
+            # 仍允许发送；最终 bind 时校验归属。避免泄露「是否已注册」可放宽
+            pass
     if scene == "register" and user_by_email(db, email) is not None:
         raise HTTPException(status_code=400, detail="该邮箱已被注册")
-    if scene == "reset_password" and user_by_email(db, email) is None:
-        raise HTTPException(status_code=404, detail="该邮箱尚未注册")
+    if scene == "reset_password":
+        target = user_by_email(db, email)
+        if target is None or not is_real_email(getattr(target, "email", None)):
+            raise HTTPException(status_code=404, detail="该邮箱尚未绑定账号")
     data = send_email_code(db, email, scene)
     return {"code": 200, "msg": "验证码已发送到邮箱", "data": data}
 
@@ -439,9 +513,12 @@ def login_by_email(req: EmailLoginReq, request: Request, db: Session = Depends(g
             alert_login_attack(db, ip)
         raise
     user = user_by_email(db, email)
-    if user is None:
+    if user is None or not is_real_email(getattr(user, "email", None)):
         record_login_failure(email, ip)
-        raise HTTPException(status_code=401, detail="邮箱或验证码错误")
+        raise HTTPException(
+            status_code=404,
+            detail="您暂未绑定邮箱，请登录账号后前往个人中心账号安全页绑定邮箱",
+        )
     if int(getattr(user, "is_admin", 0) or 0) == 1:
         raise HTTPException(
             status_code=403,
@@ -512,6 +589,80 @@ def bind_phone(
     return {"code": 200, "msg": "手机号已绑定", "data": auth_payload_for(auth)}
 
 
+@app.post("/api/users/phone/change")
+def change_phone(
+    req: ChangePhoneReq,
+    db: Session = Depends(get_db),
+    auth: User = Depends(get_current_user),
+):
+    old = (auth.phone or "").strip()
+    if not old or not re.fullmatch(r"1\d{10}", old):
+        raise HTTPException(status_code=400, detail="当前账号未绑定手机号，请先绑定")
+    verify_code(db, old, "change_phone_old", req.old_sms_code)
+    new_phone = assert_phone_free(db, req.new_phone, except_user_id=auth.id)
+    if new_phone == old:
+        raise HTTPException(status_code=400, detail="新手机号不能与当前号码相同")
+    verify_code(db, new_phone, "change_phone_new", req.new_sms_code)
+    auth.phone = new_phone
+    db.commit()
+    from sms_service import send_notice
+
+    send_notice(
+        db,
+        old,
+        "phone_changed",
+        "你的账号手机号已更换。如非本人操作，请尽快联系管理员。",
+        user_id=auth.id,
+    )
+    db.refresh(auth)
+    return {"code": 200, "msg": "手机号已更换", "data": auth_payload_for(auth)}
+
+
+@app.post("/api/users/email/bind")
+def bind_email(
+    req: BindEmailReq,
+    db: Session = Depends(get_db),
+    auth: User = Depends(get_current_user),
+):
+    email = normalize_email(req.email)
+    if not is_real_email(email):
+        raise HTTPException(status_code=400, detail="请填写真实可用的邮箱")
+    owner = user_by_email(db, email)
+    if owner is not None and int(owner.id) != int(auth.id):
+        raise HTTPException(status_code=400, detail="该邮箱已被其他账号绑定")
+    verify_email_code(db, email, "bind_email", req.email_code)
+    auth.email = email
+    db.commit()
+    db.refresh(auth)
+    return {"code": 200, "msg": "邮箱已绑定", "data": auth_payload_for(auth)}
+
+
+@app.post("/api/users/email/unbind")
+def unbind_email(
+    db: Session = Depends(get_db),
+    auth: User = Depends(get_current_user),
+):
+    if not is_real_email(getattr(auth, "email", None)):
+        raise HTTPException(status_code=400, detail="当前未绑定邮箱")
+    phone = (getattr(auth, "phone", None) or "").strip()
+    if phone and re.fullmatch(r"1\d{10}", phone):
+        placeholder = f"{phone}@users.apex.local"
+    else:
+        placeholder = f"u{auth.id}@users.apex.local"
+    # 确保占位唯一
+    if (
+        db.query(User)
+        .filter(User.email == placeholder, User.id != auth.id)
+        .first()
+        is not None
+    ):
+        placeholder = f"u{auth.id}_{int(datetime.utcnow().timestamp())}@users.apex.local"
+    auth.email = placeholder
+    db.commit()
+    db.refresh(auth)
+    return {"code": 200, "msg": "邮箱已解绑", "data": auth_payload_for(auth)}
+
+
 @app.get("/api/sms/mine")
 def my_sms(
     db: Session = Depends(get_db),
@@ -574,13 +725,16 @@ def get_profile(
     msg_count = (
         db.query(ChatMessage).filter(ChatMessage.user_id == user_id).count()
     )
+    real_email = is_real_email(user.email)
     return {
         "code": 200,
         "data": {
             "user_id": user.id,
             "username": user.username,
             "nickname": user.nickname or user.username,
-            "email": user.email,
+            "email": user.email if real_email else "",
+            "email_bound": real_email,
+            "email_masked": mask_email(user.email) if real_email else "",
             "phone": user.phone or "",
             "avatar": user.avatar or "",
             "created_at": user.created_at.isoformat() if user.created_at else None,
@@ -616,18 +770,12 @@ def update_profile(
         if not nick:
             raise HTTPException(status_code=400, detail="昵称不能为空")
         user.nickname = nick[:50]
-    if req.email is not None:
-        email = req.email.strip()
-        if not email or "@" not in email:
-            raise HTTPException(status_code=400, detail="邮箱格式不正确")
-        exists = (
-            db.query(User)
-            .filter(User.email == email, User.id != user.id)
-            .first()
+    if req.email is not None and (req.email or "").strip():
+        # 邮箱须走 /api/users/email/bind 验证码绑定，禁止资料页直接改
+        raise HTTPException(
+            status_code=400,
+            detail="请前往个人中心「账号安全」通过验证码绑定或更换邮箱",
         )
-        if exists:
-            raise HTTPException(status_code=400, detail="该邮箱已被占用")
-        user.email = email[:100]
     try:
         db.commit()
     except IntegrityError:

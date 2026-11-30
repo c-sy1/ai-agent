@@ -1,6 +1,7 @@
 import { Navigate, Route, Routes, useLocation } from "react-router-dom";
 import { getSession } from "./api";
 import Login from "./pages/Login";
+import ForgotPassword from "./pages/ForgotPassword";
 import AppLayout from "./pages/AppLayout";
 import Home from "./pages/Home";
 import Toolbox from "./pages/Toolbox";
@@ -44,6 +45,7 @@ export default function App() {
   return (
     <Routes>
       <Route path="/login" element={<Login portal="user" />} />
+      <Route path="/forgot-password" element={<ForgotPassword />} />
       <Route path="/admin/login" element={<Login portal="admin" />} />
 
       <Route

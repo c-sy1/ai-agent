@@ -109,13 +109,17 @@ def clear_login_failures(username: str, ip: str | None = None) -> None:
 
 
 def auth_payload_for(user: User) -> dict:
+    from email_service import is_real_email, mask_email
     from vip_service import vip_status
 
+    real = is_real_email(getattr(user, "email", None))
     return {
         "user_id": user.id,
         "username": user.username,
         "nickname": user.nickname or user.username,
-        "email": user.email,
+        "email": user.email if real else "",
+        "email_bound": real,
+        "email_masked": mask_email(user.email) if real else "",
         "phone": (getattr(user, "phone", None) or ""),
         "access_token": create_access_token(user),
         "token_type": "Bearer",

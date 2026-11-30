@@ -41,6 +41,15 @@ function vipDaysLeft(iso) {
   return Math.ceil((d.getTime() - Date.now()) / (24 * 60 * 60 * 1000));
 }
 
+function maskPhone(p) {
+  const s = (p || "").trim();
+  if (!/^1\d{10}$/.test(s)) return s || "未绑定";
+  return `${s.slice(0, 3)}****${s.slice(-4)}`;
+}
+
+const PHONE_RE = /^1\d{10}$/;
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
 function ProfileModal({ open, title, children, onClose, actions }) {
   if (!open) return null;
   return (
@@ -72,7 +81,29 @@ export default function Profile() {
   const [wechatQr, setWechatQr] = useState("");
   const [orders, setOrders] = useState([]);
   const [nickname, setNickname] = useState("");
-  const [email, setEmail] = useState("");
+  const [phone, setPhone] = useState("");
+  const [oldSmsCode, setOldSmsCode] = useState("");
+  const [sendingOldSms, setSendingOldSms] = useState(false);
+  const [oldSmsCd, setOldSmsCd] = useState(0);
+  const [phoneModal, setPhoneModal] = useState(false);
+  const [newPhone, setNewPhone] = useState("");
+  const [newSmsCode, setNewSmsCode] = useState("");
+  const [sendingNewSms, setSendingNewSms] = useState(false);
+  const [newSmsCd, setNewSmsCd] = useState(0);
+  const [changingPhone, setChangingPhone] = useState(false);
+  const [phoneMsg, setPhoneMsg] = useState("");
+  const [phoneErr, setPhoneErr] = useState("");
+  const [emailBound, setEmailBound] = useState(false);
+  const [emailDisplay, setEmailDisplay] = useState("");
+  const [emailModal, setEmailModal] = useState(null); // bind | change | unbind | null
+  const [bindEmailInput, setBindEmailInput] = useState("");
+  const [emailCode, setEmailCode] = useState("");
+  const [sendingEmailCode, setSendingEmailCode] = useState(false);
+  const [bindingEmail, setBindingEmail] = useState(false);
+  const [emailCd, setEmailCd] = useState(0);
+  const [securityMsg, setSecurityMsg] = useState("");
+  const [securityErr, setSecurityErr] = useState("");
+  const [logoutConfirm, setLogoutConfirm] = useState(false);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [paying, setPaying] = useState("");
@@ -87,6 +118,8 @@ export default function Profile() {
   const [orderQ, setOrderQ] = useState("");
   const [orderPage, setOrderPage] = useState(1);
   const [orderDetail, setOrderDetail] = useState(null);
+  const [selectedPkgId, setSelectedPkgId] = useState("");
+  const [showOrders, setShowOrders] = useState(false);
 
   const refresh = async () => {
     const current = getSession();
@@ -98,7 +131,14 @@ export default function Profile() {
     ]);
     setProfile(res.data);
     setNickname(res.data.nickname || "");
-    setEmail(res.data.email || "");
+    setPhone(res.data.phone || "");
+    const bound = Boolean(res.data.email_bound ?? (res.data.email && !String(res.data.email).endsWith("@users.apex.local")));
+    setEmailBound(bound);
+    setEmailDisplay(res.data.email || "");
+    if (!bound) {
+      setBindEmailInput("");
+      setEmailCode("");
+    }
     setPackages(pkg.data?.packages || []);
     setRefundNote(pkg.data?.refund_note || "");
     const ali = Boolean(pkg.data?.channels?.alipay ?? pkg.data?.alipay_ready);
@@ -113,7 +153,8 @@ export default function Profile() {
       user_id: res.data.user_id,
       username: res.data.username,
       nickname: res.data.nickname,
-      email: res.data.email,
+      email: res.data.email_bound ? res.data.email : "",
+      phone: res.data.phone || "",
       is_vip: res.data.is_vip,
       is_admin: res.data.is_admin,
       vip_expire_at: res.data.vip_expire_at,
@@ -164,6 +205,213 @@ export default function Profile() {
     };
   }, [session?.user_id, navigate]);
 
+  useEffect(() => {
+    if (emailCd <= 0) return undefined;
+    const t = setTimeout(() => setEmailCd((n) => n - 1), 1000);
+    return () => clearTimeout(t);
+  }, [emailCd]);
+
+  useEffect(() => {
+    if (oldSmsCd <= 0) return undefined;
+    const t = setTimeout(() => setOldSmsCd((n) => n - 1), 1000);
+    return () => clearTimeout(t);
+  }, [oldSmsCd]);
+
+  useEffect(() => {
+    if (newSmsCd <= 0) return undefined;
+    const t = setTimeout(() => setNewSmsCd((n) => n - 1), 1000);
+    return () => clearTimeout(t);
+  }, [newSmsCd]);
+
+  const sendOldPhoneCode = async () => {
+    setPhoneErr("");
+    setPhoneMsg("");
+    if (oldSmsCd > 0) return;
+    const p = (phone || "").trim();
+    if (!PHONE_RE.test(p)) {
+      setPhoneErr("当前未绑定有效手机号");
+      return;
+    }
+    setSendingOldSms(true);
+    try {
+      await api.sendSms({ phone: p, scene: "change_phone_old" });
+      setOldSmsCd(60);
+      setPhoneMsg("验证码已发送至当前手机号");
+    } catch (err) {
+      setPhoneErr(err.message);
+    } finally {
+      setSendingOldSms(false);
+    }
+  };
+
+  const openChangePhoneModal = () => {
+    setPhoneErr("");
+    setPhoneMsg("");
+    if (!PHONE_RE.test((phone || "").trim())) {
+      setPhoneErr("当前未绑定手机号");
+      return;
+    }
+    if (!/^\d{4,8}$/.test(oldSmsCode.trim())) {
+      setPhoneErr("请先填写当前手机收到的验证码");
+      return;
+    }
+    setNewPhone("");
+    setNewSmsCode("");
+    setPhoneModal(true);
+  };
+
+  const sendNewPhoneCode = async () => {
+    setPhoneErr("");
+    if (newSmsCd > 0) return;
+    const p = newPhone.trim();
+    if (!PHONE_RE.test(p)) {
+      setPhoneErr("请填写 11 位新手机号");
+      return;
+    }
+    if (p === (phone || "").trim()) {
+      setPhoneErr("新手机号不能与当前号码相同");
+      return;
+    }
+    setSendingNewSms(true);
+    try {
+      await api.sendSms({ phone: p, scene: "change_phone_new" });
+      setNewSmsCd(60);
+      setPhoneMsg("验证码已发送至新手机号");
+    } catch (err) {
+      setPhoneErr(err.message);
+    } finally {
+      setSendingNewSms(false);
+    }
+  };
+
+  const submitChangePhone = async () => {
+    setPhoneErr("");
+    setPhoneMsg("");
+    if (!/^\d{4,8}$/.test(oldSmsCode.trim())) {
+      setPhoneErr("请填写原手机验证码");
+      return;
+    }
+    if (!PHONE_RE.test(newPhone.trim())) {
+      setPhoneErr("请填写 11 位新手机号");
+      return;
+    }
+    if (!/^\d{4,8}$/.test(newSmsCode.trim())) {
+      setPhoneErr("请填写新手机验证码");
+      return;
+    }
+    setChangingPhone(true);
+    try {
+      const res = await api.changePhone({
+        old_sms_code: oldSmsCode.trim(),
+        new_phone: newPhone.trim(),
+        new_sms_code: newSmsCode.trim(),
+      });
+      const next = res.data?.phone || newPhone.trim();
+      setPhone(next);
+      setProfile((p) => ({ ...p, phone: next }));
+      const current = getSession();
+      if (current) setSession({ ...current, phone: next });
+      setOldSmsCode("");
+      setNewPhone("");
+      setNewSmsCode("");
+      setPhoneModal(false);
+      setPhoneMsg("手机号更换成功");
+    } catch (err) {
+      setPhoneErr(err.message);
+    } finally {
+      setChangingPhone(false);
+    }
+  };
+
+  const openEmailModal = (mode) => {
+    setSecurityErr("");
+    setSecurityMsg("");
+    setEmailCode("");
+    setBindEmailInput(mode === "change" ? emailDisplay : "");
+    setEmailModal(mode);
+  };
+
+  const sendBindEmailCode = async () => {
+    setSecurityErr("");
+    setSecurityMsg("");
+    const mail = bindEmailInput.trim();
+    if (!EMAIL_RE.test(mail)) {
+      setSecurityErr("请填写正确邮箱");
+      return;
+    }
+    setSendingEmailCode(true);
+    try {
+      await api.sendEmailCode({ email: mail, scene: "bind_email" });
+      setEmailCd(60);
+      setSecurityMsg("验证码已发送，请查收邮箱（含垃圾箱）");
+    } catch (err) {
+      setSecurityErr(err.message);
+    } finally {
+      setSendingEmailCode(false);
+    }
+  };
+
+  const submitBindEmail = async () => {
+    setSecurityErr("");
+    setSecurityMsg("");
+    const mail = bindEmailInput.trim();
+    const code = emailCode.trim();
+    if (!EMAIL_RE.test(mail)) {
+      setSecurityErr("请填写正确邮箱");
+      return;
+    }
+    if (!/^\d{4,8}$/.test(code)) {
+      setSecurityErr("请填写邮箱验证码");
+      return;
+    }
+    setBindingEmail(true);
+    try {
+      const res = await api.bindEmail({ email: mail, email_code: code });
+      setEmailBound(true);
+      setEmailDisplay(res.data?.email || mail);
+      setEmailModal(null);
+      setBindEmailInput("");
+      setEmailCode("");
+      const current = getSession();
+      if (current) {
+        setSession({
+          ...current,
+          email: res.data?.email || mail,
+          email_bound: true,
+        });
+      }
+      setSecurityMsg("邮箱操作成功");
+      setProfile((p) => ({
+        ...p,
+        email: res.data?.email || mail,
+        email_bound: true,
+      }));
+    } catch (err) {
+      setSecurityErr(err.message);
+    } finally {
+      setBindingEmail(false);
+    }
+  };
+
+  const doUnbindEmail = async () => {
+    setSecurityErr("");
+    setSecurityMsg("");
+    try {
+      await api.unbindEmail();
+      setEmailBound(false);
+      setEmailDisplay("");
+      setEmailModal(null);
+      setBindEmailInput("");
+      setEmailCode("");
+      const current = getSession();
+      if (current) setSession({ ...current, email: "", email_bound: false });
+      setProfile((p) => ({ ...p, email: "", email_bound: false }));
+      setSecurityMsg("邮箱已解绑");
+    } catch (err) {
+      setSecurityErr(err.message);
+    }
+  };
+
   const save = async (e) => {
     e.preventDefault();
     const current = getSession();
@@ -175,16 +423,16 @@ export default function Profile() {
       const res = await api.updateProfile({
         user_id: current.user_id,
         nickname,
-        email,
       });
       setProfile((p) => ({ ...p, ...res.data }));
       setSession({
         ...current,
         username: res.data.username,
         nickname: res.data.nickname,
-        email: res.data.email,
+        email: res.data.email_bound ? res.data.email : current.email || "",
+        phone: res.data.phone || current.phone || "",
       });
-      setOkMsg("资料已保存");
+      setOkMsg("昵称已保存");
     } catch (err) {
       setError(err.message);
     } finally {
@@ -287,6 +535,7 @@ export default function Profile() {
 
   const logout = () => {
     clearSession();
+    setLogoutConfirm(false);
     navigate("/login", { replace: true });
   };
 
@@ -331,6 +580,17 @@ export default function Profile() {
     return packages.map((p) => ({ ...p, payAmount: Number(p.price) }));
   }, [packages]);
 
+  useEffect(() => {
+    if (!pricedPackages.length) return;
+    const reco = pricedPackages.find((p) => p.recommended) || pricedPackages[0];
+    setSelectedPkgId((id) => (pricedPackages.some((p) => p.id === id) ? id : reco.id));
+  }, [pricedPackages]);
+
+  const selectedPkg = useMemo(
+    () => pricedPackages.find((p) => p.id === selectedPkgId) || pricedPackages[0] || null,
+    [pricedPackages, selectedPkgId]
+  );
+
   if (loading) {
     return (
       <div className="page-scroll">
@@ -343,167 +603,98 @@ export default function Profile() {
   const usage = profile?.usage;
   const daysLeft = profile?.is_vip ? vipDaysLeft(profile?.vip_expire_at) : null;
   const showExpireBanner = profile?.is_vip && daysLeft != null && daysLeft <= 7;
-  const week = usage?.week || [];
-  const weekMax = Math.max(1, ...week.map((d) => (d.chat || 0) + (d.image || 0)));
   const benefitDetails = usage?.benefit_details || { free: [], vip: [] };
+  const vipFeatureList = benefitDetails.vip?.length
+    ? benefitDetails.vip
+    : (usage?.benefits?.vip || []).map((t) => ({ title: t, detail: t })).length
+      ? (usage?.benefits?.vip || []).map((t) => ({ title: t, detail: t }))
+      : [
+          { title: "对话额度不限", detail: "VIP 对话不限次" },
+          { title: "更高生图额度", detail: "每日更多图片生成次数" },
+          { title: "解锁 AI 视频", detail: "会员专属视频能力" },
+          { title: "PPT 下载", detail: "导出演示文稿" },
+        ];
+
+  const chatU = usage?.chat;
+  const imageU = usage?.image;
 
   return (
-    <div className="page-scroll profile-page">
+    <div className="page-scroll profile-page profile-clean">
       {showExpireBanner ? (
         <div className={`vip-expire-banner ${daysLeft < 0 ? "danger" : "warn"}`}>
           <strong>{daysLeft < 0 ? "VIP 已过期" : "VIP 即将到期"}</strong>
           <span>
             {daysLeft < 0
-              ? `已过期 ${Math.abs(daysLeft)} 天，续费后可继续享受会员权益。`
+              ? `已过期 ${Math.abs(daysLeft)} 天`
               : daysLeft === 0
-                ? "今天到期，建议尽快续费以免权益中断。"
-                : `还剩 ${daysLeft} 天，到期日 ${profile.vip_expire_at?.slice(0, 10)}。`}
+                ? "今天到期"
+                : `还剩 ${daysLeft} 天`}
           </span>
           <a href="#vip-plans">去续费</a>
         </div>
       ) : null}
 
-      <div className="profile-hero card">
+      <div className="profile-hero card profile-hero-clean">
         <div className="profile-avatar">{display.slice(0, 1)}</div>
-        <div>
-          <h1 style={{ margin: "0 0 6px" }}>
+        <div className="profile-hero-main">
+          <h1>
             {display}
             {profile?.is_vip ? <span className="vip-badge">VIP</span> : null}
           </h1>
           <p className="profile-username">@{profile?.username}</p>
           <p className="profile-desc">
             {profile?.is_vip
-              ? `VIP 有效至 ${profile.vip_expire_at ? profile.vip_expire_at.slice(0, 10) : "长期"}`
-              : "普通用户 · 免费有日额度，视频/PPT 与高额度需开通 VIP"}
+              ? `VIP 至 ${profile.vip_expire_at ? profile.vip_expire_at.slice(0, 10) : "长期"}`
+              : "普通用户"}
+            {" · "}对话 {profile?.conversation_count ?? 0}
+            {chatU
+              ? ` · 今日对话 ${chatU.unlimited ? "不限" : `${chatU.used}/${chatU.limit}`}`
+              : ""}
+            {imageU
+              ? ` · 生图 ${imageU.unlimited ? "不限" : `${imageU.used}/${imageU.limit}`}`
+              : ""}
           </p>
         </div>
       </div>
 
-      <div className="profile-stats">
-        <div className="card profile-stat">
-          <strong>{profile?.conversation_count ?? 0}</strong>
-          <span>对话数</span>
+      <div className="card sub-panel" id="vip-plans">
+        <div className="sub-panel-head">
+          <h2 className="panel-title">Apex 订阅</h2>
+          <p className="profile-desc">选套餐开通 VIP，支付成功自动生效</p>
         </div>
-        <div className="card profile-stat">
-          <strong>{profile?.is_vip ? "VIP" : "普通"}</strong>
-          <span>会员状态</span>
+
+        <div className="sub-plan-grid">
+          {pricedPackages.map((p) => {
+            const on = selectedPkg?.id === p.id;
+            return (
+              <button
+                key={p.id}
+                type="button"
+                className={`sub-plan-card${on ? " on" : ""}${p.recommended ? " reco" : ""}`}
+                onClick={() => setSelectedPkgId(p.id)}
+              >
+                <span className={`sub-radio${on ? " checked" : ""}`}>{on ? "✓" : ""}</span>
+                {p.recommended ? <em className="sub-badge">推荐</em> : null}
+                <strong className="sub-plan-price">¥{p.payAmount}</strong>
+                <span className="sub-plan-name">{p.name}</span>
+                <span className="sub-plan-desc">{p.desc || `${p.days || ""}天`}</span>
+              </button>
+            );
+          })}
         </div>
-        <div className="card profile-stat">
-          <strong>{profile?.created_at ? profile.created_at.slice(0, 10) : "-"}</strong>
-          <span>注册日期</span>
-        </div>
-      </div>
 
-      {usage ? (
-        <div className="card profile-form" style={{ marginBottom: 16 }}>
-          <h2 className="panel-title">今日用量</h2>
-          <p className="profile-desc" style={{ marginBottom: 12 }}>
-            免费用户每日有额度上限；VIP 对话额度不限。用完可开通 VIP 继续畅用。
-          </p>
-          <div className="usage-grid">
-            {[usage.chat, usage.image].filter(Boolean).map((u) => (
-              <div key={u.feature} className="usage-item">
-                <div className="usage-item-head">
-                  <strong>{u.label}</strong>
-                  <span>{u.unlimited ? "不限" : `${u.used} / ${u.limit}`}</span>
-                </div>
-                <div className="usage-bar">
-                  <div
-                    className={`usage-bar-fill${u.unlimited ? " full" : ""}`}
-                    style={{
-                      width: u.unlimited
-                        ? "100%"
-                        : `${Math.min(100, Math.round((u.used / Math.max(1, u.limit)) * 100))}%`,
-                    }}
-                  />
-                </div>
-                {!u.unlimited && u.remain === 0 ? (
-                  <p className="usage-warn">今日已用完 · 开通 VIP 提升额度</p>
-                ) : (
-                  <p className="profile-desc" style={{ margin: "6px 0 0" }}>
-                    {u.unlimited ? "VIP 对话额度不限" : `剩余 ${u.remain} 次`}
-                  </p>
-                )}
-              </div>
-            ))}
-          </div>
+        <ul className="sub-feature-list sub-feature-inline">
+          {vipFeatureList.slice(0, 4).map((item) => (
+            <li key={item.title}>
+              <span className="tick">✓</span>
+              <span>{item.title}</span>
+            </li>
+          ))}
+        </ul>
 
-          <div className="usage-week-card">
-            <div className="usage-week-head">
-              <h3>近 7 天 AI 用量</h3>
-              <span>
-                对话 {usage.week_totals?.chat ?? 0} · 生图 {usage.week_totals?.image ?? 0}
-              </span>
-            </div>
-            <div className="usage-week-bars">
-              {week.map((d) => {
-                const total = (d.chat || 0) + (d.image || 0);
-                const h = Math.max(8, Math.round((total / weekMax) * 72));
-                return (
-                  <div key={d.day} className="usage-week-col" title={`${d.day}：对话 ${d.chat} / 生图 ${d.image}`}>
-                    <div className="usage-week-bar" style={{ height: `${h}px` }} />
-                    <em>{d.day.slice(5)}</em>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-
-          <div className="benefit-compare">
-            <div className="benefit-col">
-              <h3>免费用户</h3>
-              <ul>
-                {(benefitDetails.free.length ? benefitDetails.free : (usage.benefits?.free || []).map((t) => ({ title: t, detail: t }))).map(
-                  (item) => (
-                    <li key={item.title}>
-                      <button type="button" className="benefit-link" onClick={() => setBenefitDetail(item)}>
-                        {item.title}
-                      </button>
-                    </li>
-                  )
-                )}
-              </ul>
-            </div>
-            <div className="benefit-col benefit-vip">
-              <h3>VIP 会员</h3>
-              <ul>
-                {(benefitDetails.vip.length ? benefitDetails.vip : (usage.benefits?.vip || []).map((t) => ({ title: t, detail: t }))).map(
-                  (item) => (
-                    <li key={item.title}>
-                      <button type="button" className="benefit-link" onClick={() => setBenefitDetail(item)}>
-                        {item.title}
-                      </button>
-                    </li>
-                  )
-                )}
-              </ul>
-            </div>
-          </div>
-          <p className="profile-desc" style={{ marginTop: 8 }}>
-            点击权益条目可查看详细说明
-          </p>
-        </div>
-      ) : null}
-
-      <div className="card profile-form" style={{ marginBottom: 16 }} id="vip-plans">
-        <h2 className="panel-title">
-          开通 VIP{alipayReady && !wechatReady ? "（支付宝充值）" : ""}
-        </h2>
-        <p className="profile-desc" style={{ marginBottom: 12 }}>
-          VIP：对话额度不限，更高生图额度，解锁 AI 视频与 PPT 下载。支付成功后自动开通。
-          {refundNote ? (
-            <span style={{ display: "block", marginTop: 6, color: "#636e72" }}>{refundNote}</span>
-          ) : null}
-          {!loading && !payReady && (
-            <span style={{ color: "#c0392b", display: "block", marginTop: 6 }}>
-              支付通道暂未就绪，期间可由管理端开通 VIP。
-            </span>
-          )}
-        </p>
-
-        {payReady && wechatReady && (
-          <div className="pay-channel" style={{ marginBottom: 14, display: "flex", gap: 16 }}>
-            <label style={{ display: "flex", alignItems: "center", gap: 6 }}>
+        {payReady && wechatReady ? (
+          <div className="pay-channel sub-pay-channel">
+            <label>
               <input
                 type="radio"
                 name="payChannel"
@@ -514,7 +705,7 @@ export default function Profile() {
               />
               支付宝{!alipayReady ? "（未配置）" : ""}
             </label>
-            <label style={{ display: "flex", alignItems: "center", gap: 6 }}>
+            <label>
               <input
                 type="radio"
                 name="payChannel"
@@ -522,115 +713,60 @@ export default function Profile() {
                 checked={payChannel === "wechat"}
                 onChange={() => setPayChannel("wechat")}
               />
-              微信支付
+              微信
             </label>
           </div>
-        )}
+        ) : null}
 
-        {wechatQr && (
-          <div className="wechat-qr card" style={{ marginBottom: 16, textAlign: "center" }}>
-            <p className="profile-desc">请使用微信扫一扫完成支付</p>
+        {wechatQr ? (
+          <div className="wechat-qr" style={{ marginBottom: 12, textAlign: "center" }}>
+            <p className="profile-desc">微信扫码支付</p>
             <img
               alt="微信支付二维码"
-              width={220}
-              height={220}
-              src={`https://api.qrserver.com/v1/create-qr-code/?size=220x220&data=${encodeURIComponent(wechatQr)}`}
+              width={180}
+              height={180}
+              src={`https://api.qrserver.com/v1/create-qr-code/?size=180x180&data=${encodeURIComponent(wechatQr)}`}
             />
-            <div style={{ marginTop: 10 }}>
+            <div style={{ marginTop: 8 }}>
               <button type="button" className="btn-primary" onClick={() => refresh()}>
-                我已支付，刷新状态
+                已支付，刷新
               </button>
               <button type="button" className="logout-btn" style={{ marginLeft: 8 }} onClick={() => setWechatQr("")}>
                 关闭
               </button>
             </div>
           </div>
-        )}
+        ) : null}
 
-        <div className="vip-packages">
-          {pricedPackages.map((p) => (
-            <div key={p.id} className={`vip-pack card${p.recommended ? " recommended" : ""}`}>
-              {p.recommended ? <span className="vip-reco-tag">性价比推荐</span> : null}
-              <strong>{p.name}</strong>
-              <div className="vip-price">¥{p.payAmount}</div>
-              <p>{p.desc}</p>
-              <button
-                type="button"
-                className="btn-primary"
-                disabled={!!paying || loading || !payReady}
-                onClick={() => buy(p.id)}
-              >
-                {paying === p.id
-                  ? "创建订单中…"
-                  : !payReady
-                    ? "待配置支付"
-                    : payChannel === "wechat" && wechatReady
-                      ? "微信扫码支付"
-                      : "去支付宝支付"}
-              </button>
-            </div>
-          ))}
-        </div>
+        {!payReady ? <p className="form-error soft">支付未就绪，可由管理端开通 VIP</p> : null}
 
-        <div className="order-block">
-          <div className="order-block-head">
-            <h3 className="panel-title">订单记录</h3>
-            <span className="order-count">共 {filteredOrders.length} 笔</span>
-          </div>
+        <button
+          type="button"
+          className="sub-cta"
+          disabled={!!paying || !payReady || !selectedPkg}
+          onClick={() => selectedPkg && buy(selectedPkg.id)}
+        >
+          <span className="sub-cta-main">
+            {paying === selectedPkg?.id
+              ? "创建订单中…"
+              : !payReady
+                ? "待配置支付"
+                : selectedPkg
+                  ? `¥${selectedPkg.payAmount} 立即开通`
+                  : "请选择套餐"}
+          </span>
+          <span className="sub-cta-sub">支付成功自动开通</span>
+        </button>
 
-          <div className="order-filters">
-            <div className="order-status-tabs">
-              {[
-                { id: "all", label: "全部" },
-                { id: "paid", label: "已支付" },
-                { id: "cancelled", label: "已取消" },
-              ].map((t) => (
-                <button
-                  key={t.id}
-                  type="button"
-                  className={`order-status-tab${orderStatus === t.id ? " on" : ""}`}
-                  onClick={() => setOrderStatus(t.id)}
-                >
-                  {t.label}
-                </button>
-              ))}
-            </div>
-            <div className="order-filter-row">
-              <input
-                type="search"
-                className="order-search"
-                placeholder="搜索套餐名称"
-                value={orderQ}
-                onChange={(e) => setOrderQ(e.target.value)}
-              />
-              <input
-                type="date"
-                className="order-date"
-                value={orderFrom}
-                onChange={(e) => setOrderFrom(e.target.value)}
-                title="开始日期"
-              />
-              <input
-                type="date"
-                className="order-date"
-                value={orderTo}
-                onChange={(e) => setOrderTo(e.target.value)}
-                title="结束日期"
-              />
-            </div>
-          </div>
+        <button type="button" className="orders-toggle" onClick={() => setShowOrders((v) => !v)}>
+          {showOrders ? "收起订单" : `订单记录（${formalOrders.length}）`}
+        </button>
 
-          {pageOrders.length === 0 ? (
-            <div className="profile-empty">
-              <strong>暂无订单</strong>
-              <span>
-                {formalOrders.length === 0
-                  ? "充值后可在此查看正式 VIP 套餐订单"
-                  : "当前筛选条件下没有匹配订单，试试调整筛选"}
-              </span>
-            </div>
-          ) : (
-            <>
+        {showOrders ? (
+          <div className="order-block order-block-lite">
+            {pageOrders.length === 0 ? (
+              <p className="profile-desc">暂无订单</p>
+            ) : (
               <div className="order-list">
                 {pageOrders.map((o) => (
                   <div
@@ -645,116 +781,269 @@ export default function Profile() {
                       <strong>{o.package_name}</strong>
                       <span className="order-date">
                         {o.created_at ? o.created_at.slice(0, 16).replace("T", " ") : "—"}
-                        {" · "}
-                        {channelLabel(o.channel)}
                       </span>
                     </div>
                     <div className="order-meta">
                       <span className="order-amount">¥{o.amount}</span>
                       <span className={`order-status status-${o.status}`}>{statusLabel(o.status)}</span>
-                      {o.status === "pending" && (
-                        <div className="order-actions">
-                          <button
-                            type="button"
-                            className="btn-primary"
-                            disabled={!!paying}
-                            onClick={() => continuePay(o.id)}
-                          >
-                            {paying === `order-${o.id}` ? "跳转中…" : "继续支付"}
-                          </button>
-                          <button type="button" className="logout-btn" onClick={() => cancelOrder(o.id)}>
-                            取消
-                          </button>
-                        </div>
-                      )}
+                      {o.status === "pending" ? (
+                        <button
+                          type="button"
+                          className="btn-primary"
+                          disabled={!!paying}
+                          onClick={() => continuePay(o.id)}
+                        >
+                          继续支付
+                        </button>
+                      ) : null}
                     </div>
                   </div>
                 ))}
               </div>
-              {filteredOrders.length > ORDER_PAGE_SIZE ? (
-                <div className="order-pager">
-                  <span>
-                    第 {orderPage} / {orderPages} 页
-                  </span>
-                  <div className="order-pager-btns">
-                    <button
-                      type="button"
-                      className="logout-btn"
-                      disabled={orderPage <= 1}
-                      onClick={() => setOrderPage((p) => p - 1)}
-                    >
-                      上一页
-                    </button>
-                    <button
-                      type="button"
-                      className="logout-btn"
-                      disabled={orderPage >= orderPages}
-                      onClick={() => setOrderPage((p) => p + 1)}
-                    >
-                      下一页
-                    </button>
-                  </div>
-                </div>
-              ) : null}
-            </>
-          )}
-        </div>
-
-        <div className="profile-faq">
-          <h3 className="panel-title">充值 FAQ</h3>
-          <div className="faq-list">
-            {FAQ_ITEMS.map((item, idx) => {
-              const open = faqOpen === idx;
-              return (
-                <div key={item.q} className={`faq-item${open ? " open" : ""}`}>
-                  <button type="button" className="faq-q" onClick={() => setFaqOpen(open ? null : idx)}>
-                    <span>{item.q}</span>
-                    <em>{open ? "收起" : "展开"}</em>
-                  </button>
-                  {open ? <p className="faq-a">{item.a}</p> : null}
-                </div>
-              );
-            })}
+            )}
           </div>
-        </div>
+        ) : null}
       </div>
 
-      <form className="card profile-form" onSubmit={save}>
-        <h2 className="panel-title">账号资料</h2>
-        <div className="form-field">
-          <label>用户名（登录名，不可改）</label>
-          <input value={profile?.username || ""} disabled />
-        </div>
-        <div className="form-field">
-          <label>昵称（主页显示名）</label>
-          <input
-            value={nickname}
-            onChange={(e) => setNickname(e.target.value)}
-            placeholder="显示名称"
-            required
-          />
-        </div>
-        <div className="form-field">
-          <label>邮箱</label>
-          <input
-            type="email"
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-            placeholder="name@example.com"
-            required
-          />
-        </div>
-        {error && <div className="form-error">{error}</div>}
-        {okMsg && <div className="form-ok">{okMsg}</div>}
-        <div className="profile-actions">
-          <button type="submit" className="btn-primary" disabled={saving}>
+      <div className="profile-account-stack">
+        <form className="card profile-home-card" onSubmit={save}>
+          <h2 className="panel-title">基础资料</h2>
+          <div className="form-field">
+            <label>用户名</label>
+            <input value={profile?.username || ""} disabled readOnly />
+          </div>
+          <div className="form-field">
+            <label>昵称</label>
+            <input
+              value={nickname}
+              onChange={(e) => setNickname(e.target.value)}
+              placeholder="显示名称"
+              required
+            />
+          </div>
+          {error && <div className="form-error soft">{error}</div>}
+          {okMsg && <div className="form-ok soft">{okMsg}</div>}
+          <button type="submit" className="btn-soft" disabled={saving || !nickname.trim()}>
             {saving ? "保存中…" : "保存资料"}
           </button>
-          <button type="button" className="logout-btn profile-logout" onClick={logout}>
-            退出登录
+        </form>
+
+        <section className="card profile-home-card">
+          <h2 className="panel-title">手机号绑定</h2>
+          <p className="card-hint">注册时已绑定手机号，可更换。</p>
+          <div className="form-field">
+            <label>当前手机号</label>
+            <input value={maskPhone(phone)} disabled readOnly />
+          </div>
+          <div className="form-field">
+            <label>短信验证码</label>
+            <div className="sms-inline">
+              <input
+                inputMode="numeric"
+                maxLength={8}
+                value={oldSmsCode}
+                onChange={(e) => setOldSmsCode(e.target.value)}
+                placeholder="发送至当前手机号"
+              />
+              <button
+                type="button"
+                className="code-btn"
+                onClick={sendOldPhoneCode}
+                disabled={sendingOldSms || oldSmsCd > 0 || !PHONE_RE.test((phone || "").trim())}
+              >
+                {sendingOldSms ? "发送中…" : oldSmsCd > 0 ? `${oldSmsCd}s` : "获取验证码"}
+              </button>
+            </div>
+          </div>
+          {phoneErr && !phoneModal ? <div className="form-error soft">{phoneErr}</div> : null}
+          {phoneMsg && !phoneModal ? <div className="form-ok soft">{phoneMsg}</div> : null}
+          <button type="button" className="btn-soft" onClick={openChangePhoneModal}>
+            更换手机号
           </button>
+        </section>
+
+        <section className="card profile-home-card">
+          <h2 className="panel-title">账号安全</h2>
+          <h3 className="security-sub">邮箱绑定</h3>
+          <p className="card-hint">邮箱为选填，注册无需填写；绑定后可用邮箱验证码登录。</p>
+          <div className="email-bound-box">
+            <p className="email-bound-text">
+              {emailBound ? (
+                <>
+                  已绑定邮箱：<strong>{emailDisplay}</strong>
+                </>
+              ) : (
+                <>当前未绑定邮箱</>
+              )}
+            </p>
+            <div className="security-actions">
+              {emailBound ? (
+                <>
+                  <button type="button" className="btn-soft" onClick={() => openEmailModal("change")}>
+                    更换邮箱
+                  </button>
+                  <button type="button" className="btn-danger-soft" onClick={() => openEmailModal("unbind")}>
+                    解绑邮箱
+                  </button>
+                </>
+              ) : (
+                <button type="button" className="btn-soft" onClick={() => openEmailModal("bind")}>
+                  绑定邮箱
+                </button>
+              )}
+            </div>
+          </div>
+          {securityErr && !emailModal ? <div className="form-error soft">{securityErr}</div> : null}
+          {securityMsg && !emailModal ? <div className="form-ok soft">{securityMsg}</div> : null}
+        </section>
+
+        <button type="button" className="profile-logout-bottom" onClick={() => setLogoutConfirm(true)}>
+          退出登录
+        </button>
+      </div>
+
+      <ProfileModal
+        open={phoneModal}
+        title="更换手机号"
+        onClose={() => {
+          setPhoneModal(false);
+          setPhoneErr("");
+        }}
+        actions={
+          <>
+            <button type="button" className="btn-primary" disabled={changingPhone} onClick={submitChangePhone}>
+              {changingPhone ? "提交中…" : "确认换绑"}
+            </button>
+            <button type="button" className="logout-btn" onClick={() => setPhoneModal(false)}>
+              取消
+            </button>
+          </>
+        }
+      >
+        <div className="form-field">
+          <label>新手机号</label>
+          <div className="sms-inline">
+            <input
+              type="tel"
+              inputMode="numeric"
+              maxLength={11}
+              value={newPhone}
+              onChange={(e) => setNewPhone(e.target.value)}
+              placeholder="11 位新手机号"
+            />
+            <button
+              type="button"
+              className="code-btn"
+              disabled={sendingNewSms || newSmsCd > 0 || !PHONE_RE.test(newPhone.trim())}
+              onClick={sendNewPhoneCode}
+            >
+              {sendingNewSms ? "发送中…" : newSmsCd > 0 ? `${newSmsCd}s` : "获取验证码"}
+            </button>
+          </div>
         </div>
-      </form>
+        <div className="form-field">
+          <label>新手机验证码</label>
+          <input
+            inputMode="numeric"
+            maxLength={8}
+            value={newSmsCode}
+            onChange={(e) => setNewSmsCode(e.target.value)}
+            placeholder="新手机收到的验证码"
+          />
+        </div>
+        <p className="card-hint" style={{ marginTop: 0 }}>
+          需同时通过原手机验证码与新手机验证码校验。
+        </p>
+        {phoneErr ? <div className="form-error soft">{phoneErr}</div> : null}
+        {phoneMsg ? <div className="form-ok soft">{phoneMsg}</div> : null}
+      </ProfileModal>
+
+      <ProfileModal
+        open={emailModal === "bind" || emailModal === "change"}
+        title={emailModal === "change" ? "更换邮箱" : "绑定邮箱"}
+        onClose={() => setEmailModal(null)}
+        actions={
+          <>
+            <button type="button" className="btn-primary" disabled={bindingEmail} onClick={submitBindEmail}>
+              {bindingEmail ? "提交中…" : emailModal === "change" ? "确认更换" : "确认绑定"}
+            </button>
+            <button type="button" className="logout-btn" onClick={() => setEmailModal(null)}>
+              取消
+            </button>
+          </>
+        }
+      >
+        <div className="form-field">
+          <label>邮箱</label>
+          <div className="sms-inline">
+            <input
+              type="email"
+              value={bindEmailInput}
+              onChange={(e) => setBindEmailInput(e.target.value)}
+              placeholder="name@example.com"
+            />
+            <button
+              type="button"
+              className="code-btn"
+              disabled={sendingEmailCode || emailCd > 0 || !EMAIL_RE.test(bindEmailInput.trim())}
+              onClick={sendBindEmailCode}
+            >
+              {sendingEmailCode ? "发送中…" : emailCd > 0 ? `${emailCd}s` : "获取验证码"}
+            </button>
+          </div>
+        </div>
+        <div className="form-field">
+          <label>邮箱验证码</label>
+          <input
+            inputMode="numeric"
+            maxLength={8}
+            value={emailCode}
+            onChange={(e) => setEmailCode(e.target.value)}
+            placeholder="请输入邮箱验证码"
+          />
+        </div>
+        {securityErr ? <div className="form-error soft">{securityErr}</div> : null}
+        {securityMsg ? <div className="form-ok soft">{securityMsg}</div> : null}
+      </ProfileModal>
+
+      <ProfileModal
+        open={emailModal === "unbind"}
+        title="解绑邮箱"
+        onClose={() => setEmailModal(null)}
+        actions={
+          <>
+            <button type="button" className="btn-danger-soft" onClick={doUnbindEmail}>
+              确认解绑
+            </button>
+            <button type="button" className="logout-btn" onClick={() => setEmailModal(null)}>
+              取消
+            </button>
+          </>
+        }
+      >
+        <p style={{ margin: 0, color: "#636e72", fontSize: 14, lineHeight: 1.6 }}>
+          确定解绑邮箱 <strong>{emailDisplay}</strong>？解绑后将无法使用邮箱验证码登录。
+        </p>
+        {securityErr ? <div className="form-error soft">{securityErr}</div> : null}
+      </ProfileModal>
+
+      <ProfileModal
+        open={logoutConfirm}
+        title="退出登录"
+        onClose={() => setLogoutConfirm(false)}
+        actions={
+          <>
+            <button type="button" className="btn-danger-soft" onClick={logout}>
+              确认退出
+            </button>
+            <button type="button" className="logout-btn" onClick={() => setLogoutConfirm(false)}>
+              取消
+            </button>
+          </>
+        }
+      >
+        <p style={{ margin: 0, color: "#636e72", fontSize: 14 }}>确定退出当前账号吗？</p>
+      </ProfileModal>
 
       <ProfileModal
         open={Boolean(benefitDetail)}

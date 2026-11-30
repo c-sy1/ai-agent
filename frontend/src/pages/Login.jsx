@@ -1,17 +1,39 @@
-import { useMemo, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useEffect, useMemo, useState } from "react";
+import { Link, useNavigate } from "react-router-dom";
 import { api, clearSession, setSession } from "../api";
 
-function passwordStrength(pwd) {
-  if (!pwd) return { level: 0, label: "" };
-  let score = 0;
-  if (pwd.length >= 6) score += 1;
-  if (pwd.length >= 10) score += 1;
-  if (/[A-Za-z]/.test(pwd) && /\d/.test(pwd)) score += 1;
-  if (/[^A-Za-z0-9]/.test(pwd)) score += 1;
-  const labels = ["", "弱", "中", "较强", "强"];
-  return { level: score, label: labels[score] || "" };
-}
+const PHONE_RE = /^1\d{10}$/;
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const TERMS_TEXT = `欢迎使用 Apex AI。
+
+一、服务说明
+Apex AI 提供 AI 对话、工具与会员等服务。请合法合规使用，勿用于违法违规用途。
+
+二、账号安全
+请妥善保管账号与验证码。因保管不善导致的损失由用户自行承担。
+
+三、会员与付费
+虚拟服务一经开通，除法律规定或平台另行说明外，原则上不支持无理由退款。
+
+四、免责声明
+AI 生成内容仅供参考，不构成专业建议。请您自行判断并承担责任。`;
+
+const PRIVACY_TEXT = `Apex AI 重视您的隐私。
+
+一、我们收集的信息
+注册与登录时可能收集手机号、邮箱、用户名；使用服务时可能记录对话与操作日志。
+
+二、用途
+用于账号认证、安全风控、服务改进与客服支持。
+
+三、存储与保护
+我们采取合理安全措施保护数据，并仅在必要期限内保留。
+
+四、第三方
+短信等能力可能由阿里云等服务商提供，我们仅传输完成服务所必需的信息。
+
+五、您的权利
+您可申请查询、更正或注销账号相关信息（法律法规另有规定除外）。`;
 
 function saveAuthSession(data) {
   setSession({
@@ -28,33 +50,110 @@ function saveAuthSession(data) {
   });
 }
 
+function FieldError({ msg }) {
+  if (!msg) return null;
+  return <p className="field-hint-error">{msg}</p>;
+}
+
+function PasswordInput({ name, value, onChange, placeholder, autoComplete }) {
+  const [show, setShow] = useState(false);
+  return (
+    <div className="pwd-wrap">
+      <input
+        name={name}
+        type={show ? "text" : "password"}
+        value={value}
+        onChange={onChange}
+        placeholder={placeholder}
+        autoComplete={autoComplete}
+      />
+      <button
+        type="button"
+        className="pwd-eye"
+        aria-label={show ? "隐藏密码" : "显示密码"}
+        onClick={() => setShow((v) => !v)}
+      >
+        {show ? "隐藏" : "显示"}
+      </button>
+    </div>
+  );
+}
+
+function LegalModal({ kind, onClose }) {
+  if (!kind) return null;
+  const title = kind === "terms" ? "用户协议" : "隐私政策";
+  const body = kind === "terms" ? TERMS_TEXT : PRIVACY_TEXT;
+  return (
+    <div className="auth-modal-mask" role="dialog" aria-modal="true" onClick={onClose}>
+      <div className="auth-modal" onClick={(e) => e.stopPropagation()}>
+        <header className="auth-modal-head">
+          <h3>{title}</h3>
+          <button type="button" className="linkish" onClick={onClose}>
+            关闭
+          </button>
+        </header>
+        <div className="auth-modal-body">
+          {body.split("\n").map((line, i) => (
+            <p key={i}>{line || "\u00A0"}</p>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function useCountdown(seconds = 60) {
+  const [left, setLeft] = useState(0);
+  useEffect(() => {
+    if (left <= 0) return undefined;
+    const t = setTimeout(() => setLeft((n) => n - 1), 1000);
+    return () => clearTimeout(t);
+  }, [left]);
+  return {
+    left,
+    active: left > 0,
+    start: () => setLeft(seconds),
+    label: left > 0 ? `${left}s` : "获取验证码",
+  };
+}
+
 export default function Login({ portal = "user" }) {
   const navigate = useNavigate();
   const isAdminPortal = portal === "admin";
-  // 主切换：登录 | 注册；登录内再分密码 / 邮箱验证码；找回为附属页
-  const [panel, setPanel] = useState("login"); // login | register | reset
-  const [loginWay, setLoginWay] = useState("password"); // password | email
-  const [error, setError] = useState("");
-  const [info, setInfo] = useState("");
-  const [demoCode, setDemoCode] = useState("");
+  const [panel, setPanel] = useState("login"); // login | register
+  const [loginWay, setLoginWay] = useState("password"); // password | email | phone
   const [loading, setLoading] = useState(false);
   const [sending, setSending] = useState(false);
+  const [agree, setAgree] = useState(false);
+  const [legal, setLegal] = useState(null);
+  const [formError, setFormError] = useState("");
+  const [demoCode, setDemoCode] = useState("");
+  const [fieldErr, setFieldErr] = useState({});
   const [form, setForm] = useState({
-    username: "",
+    account: "",
     email: "",
+    phone: "",
     password: "",
+    password2: "",
     email_code: "",
+    sms_code: "",
   });
 
-  const strength = useMemo(() => passwordStrength(form.password), [form.password]);
-  const needCode =
-    !isAdminPortal && (panel === "register" || panel === "reset" || loginWay === "email");
+  const emailCd = useCountdown(60);
+  const smsCd = useCountdown(60);
+
+  const onChange = (e) => {
+    const { name, value } = e.target;
+    setForm((f) => ({ ...f, [name]: value }));
+    setFormError("");
+    setFieldErr((fe) => ({ ...fe, [name]: "" }));
+  };
 
   const enterAfterAuth = (data) => {
     if (isAdminPortal) {
       if (!data.is_admin) {
         clearSession();
-        setError("此账号不是管理员，请使用用户端登录");
+        setFormError("此账号不是管理员，请使用用户端登录");
         return false;
       }
       saveAuthSession(data);
@@ -63,7 +162,7 @@ export default function Login({ portal = "user" }) {
     }
     if (data.is_admin) {
       clearSession();
-      setError("管理员请使用管理端登录：/admin/login");
+      setFormError("管理员请使用管理端登录：/admin/login");
       return false;
     }
     saveAuthSession(data);
@@ -71,38 +170,76 @@ export default function Login({ portal = "user" }) {
     return true;
   };
 
-  const switchPanel = (next) => {
-    setPanel(next);
-    setError("");
-    setInfo("");
-    setDemoCode("");
+  const validateLive = useMemo(() => {
+    const errs = {};
+    if (isAdminPortal) {
+      if (!form.account.trim()) errs.account = "请输入管理员账号";
+      if (form.password.length < 6) errs.password = "密码至少 6 位";
+      return errs;
+    }
+    if (panel === "login" && loginWay === "password") {
+      if (!form.account.trim()) errs.account = "请输入手机号或用户名";
+      if (form.password.length < 6) errs.password = "密码至少 6 位";
+    }
+    if (panel === "login" && loginWay === "email") {
+      if (!EMAIL_RE.test(form.email.trim())) errs.email = "请输入正确邮箱";
+      if (!/^\d{4,8}$/.test(form.email_code.trim())) errs.email_code = "请输入验证码";
+    }
+    if (panel === "login" && loginWay === "phone") {
+      if (!PHONE_RE.test(form.phone.trim())) errs.phone = "请输入 11 位手机号";
+      if (!/^\d{4,8}$/.test(form.sms_code.trim())) errs.sms_code = "请输入短信验证码";
+    }
+    if (panel === "register") {
+      if (!PHONE_RE.test(form.phone.trim())) errs.phone = "请输入 11 位手机号";
+      if (!/^\d{4,8}$/.test(form.sms_code.trim())) errs.sms_code = "请输入短信验证码";
+      if (form.password.length < 6) errs.password = "密码至少 6 位";
+      if (form.password2 !== form.password) errs.password2 = "两次密码不一致";
+      if (!agree) errs.agree = "请先勾选用户协议";
+    }
+    return errs;
+  }, [form, panel, loginWay, agree, isAdminPortal]);
+
+  const canSubmit = Object.keys(validateLive).length === 0 && !loading;
+
+  const blurValidate = (name) => {
+    if (validateLive[name]) setFieldErr((fe) => ({ ...fe, [name]: validateLive[name] }));
   };
 
-  const onChange = (e) => {
-    setForm({ ...form, [e.target.name]: e.target.value });
-    setError("");
-  };
-
-  const codeScene =
-    panel === "reset" ? "reset_password" : panel === "register" ? "register" : "email_login";
-
-  const sendCode = async () => {
-    setError("");
-    setInfo("");
+  const sendEmailCode = async () => {
+    setFormError("");
     setDemoCode("");
     const email = form.email.trim();
-    if (!email.includes("@")) {
-      setError("请填写邮箱");
+    if (!EMAIL_RE.test(email)) {
+      setFieldErr((fe) => ({ ...fe, email: "请输入正确邮箱" }));
       return;
     }
     setSending(true);
     try {
-      const res = await api.sendEmailCode({ email, scene: codeScene });
-      setInfo(`验证码已发送至 ${res.data?.email || "邮箱"}，请查收（含垃圾箱）`);
-      // 仅演示通道才回显；正式 SMTP 不在页面展示验证码
+      const res = await api.sendEmailCode({ email, scene: "email_login" });
+      emailCd.start();
       if (res.data?.demo && res.data?.demo_code) setDemoCode(res.data.demo_code);
     } catch (err) {
-      setError(err.message);
+      setFormError(err.message);
+    } finally {
+      setSending(false);
+    }
+  };
+
+  const sendSms = async (scene) => {
+    setFormError("");
+    setDemoCode("");
+    const phone = form.phone.trim();
+    if (!PHONE_RE.test(phone)) {
+      setFieldErr((fe) => ({ ...fe, phone: "请输入 11 位手机号" }));
+      return;
+    }
+    setSending(true);
+    try {
+      const res = await api.sendSms({ phone, scene });
+      smsCd.start();
+      if (res.data?.demo && res.data?.demo_code) setDemoCode(res.data.demo_code);
+    } catch (err) {
+      setFormError(err.message);
     } finally {
       setSending(false);
     }
@@ -110,42 +247,14 @@ export default function Login({ portal = "user" }) {
 
   const submit = async (e) => {
     e.preventDefault();
-    if (isAdminPortal) {
-      setLoading(true);
-      setError("");
-      try {
-        const res = await api.login({
-          username: form.username.trim(),
-          password: form.password,
-        });
-        enterAfterAuth(res.data);
-      } catch (err) {
-        setError(err.message);
-      } finally {
-        setLoading(false);
-      }
-      return;
-    }
-    if (panel === "register") {
-      if (form.username.trim().length < 3) {
-        setError("用户名至少 3 位");
-        return;
-      }
-      if (form.password.length < 6) {
-        setError("密码至少 6 位");
-        return;
-      }
-    }
-    if (panel === "reset" && form.password.length < 6) {
-      setError("新密码至少 6 位");
-      return;
-    }
+    setFieldErr(validateLive);
+    if (Object.keys(validateLive).length) return;
     setLoading(true);
-    setError("");
+    setFormError("");
     try {
-      if (panel === "login" && loginWay === "password") {
+      if (isAdminPortal || (panel === "login" && loginWay === "password")) {
         const res = await api.login({
-          username: form.username.trim(),
+          username: form.account.trim(),
           password: form.password,
         });
         enterAfterAuth(res.data);
@@ -159,63 +268,79 @@ export default function Login({ portal = "user" }) {
         enterAfterAuth(res.data);
         return;
       }
-      if (panel === "reset") {
-        await api.resetPassword({
-          email: form.email.trim(),
-          email_code: form.email_code.trim(),
-          new_password: form.password,
+      if (panel === "login" && loginWay === "phone") {
+        const res = await api.loginPhone({
+          phone: form.phone.trim(),
+          sms_code: form.sms_code.trim(),
         });
-        setInfo("密码已重置，请使用新密码登录");
-        setLoginWay("password");
-        switchPanel("login");
-        setForm((f) => ({ ...f, email_code: "", password: "" }));
+        enterAfterAuth(res.data);
         return;
       }
-      const res = await api.register({
-        username: form.username.trim(),
-        email: form.email.trim(),
-        password: form.password,
-        nickname: form.username.trim(),
-        email_code: form.email_code.trim(),
-      });
-      enterAfterAuth(res.data);
+      if (panel === "register") {
+        const res = await api.register({
+          phone: form.phone.trim(),
+          sms_code: form.sms_code.trim(),
+          password: form.password,
+          nickname: `用户${form.phone.trim().slice(-4)}`,
+        });
+        enterAfterAuth(res.data);
+      }
     } catch (err) {
-      setError(err.message);
+      setFormError(err.message);
     } finally {
       setLoading(false);
     }
   };
 
-  const title = isAdminPortal
+  const subtitle = isAdminPortal
     ? "管理端登录"
     : panel === "register"
-      ? "注册账号"
-      : panel === "reset"
-        ? "重置密码"
-        : "用户登录";
+      ? "用户注册"
+      : "用户登录";
+
+  const AgreementLinks = () => (
+    <>
+      <button type="button" className="legal-link" onClick={() => setLegal("terms")}>
+        《用户协议》
+      </button>
+      <button type="button" className="legal-link" onClick={() => setLegal("privacy")}>
+        《隐私政策》
+      </button>
+    </>
+  );
 
   return (
-    <div className="login-page">
-      <div className="login-card card">
-        <div className="hero" style={{ marginBottom: 20 }}>
-          <div className="hero-logo">🤖</div>
+    <div className="auth-page">
+      <div className="auth-card">
+        <div className="auth-brand">
+          <div className="auth-logo">🤖</div>
           <h1>{isAdminPortal ? "Apex AI 管理端" : "Apex AI"}</h1>
-          <p>{title}</p>
+          <p>{subtitle}</p>
         </div>
 
-        {!isAdminPortal && panel !== "reset" && (
-          <div className="login-tabs">
+        {!isAdminPortal && (
+          <div className="auth-tabs">
             <button
               type="button"
               className={panel === "login" ? "active" : ""}
-              onClick={() => switchPanel("login")}
+              onClick={() => {
+                setPanel("login");
+                setFormError("");
+                setFieldErr({});
+                setDemoCode("");
+              }}
             >
               登录
             </button>
             <button
               type="button"
               className={panel === "register" ? "active" : ""}
-              onClick={() => switchPanel("register")}
+              onClick={() => {
+                setPanel("register");
+                setFormError("");
+                setFieldErr({});
+                setDemoCode("");
+              }}
             >
               注册
             </button>
@@ -223,163 +348,260 @@ export default function Login({ portal = "user" }) {
         )}
 
         {!isAdminPortal && panel === "login" && (
-          <div className="login-way">
-            <button
-              type="button"
-              className={loginWay === "password" ? "active" : ""}
-              onClick={() => {
-                setLoginWay("password");
-                setDemoCode("");
-                setError("");
-              }}
-            >
-              账号密码
-            </button>
-            <button
-              type="button"
-              className={loginWay === "email" ? "active" : ""}
-              onClick={() => {
-                setLoginWay("email");
-                setDemoCode("");
-                setError("");
-              }}
-            >
-              邮箱验证码
-            </button>
+          <div className="auth-ways">
+            {[
+              ["password", "账号密码"],
+              ["email", "邮箱验证码"],
+              ["phone", "手机验证码"],
+            ].map(([key, label]) => (
+              <button
+                key={key}
+                type="button"
+                className={loginWay === key ? "active" : ""}
+                onClick={() => {
+                  setLoginWay(key);
+                  setFormError("");
+                  setFieldErr({});
+                  setDemoCode("");
+                }}
+              >
+                {label}
+              </button>
+            ))}
           </div>
         )}
 
-        <form onSubmit={submit}>
-          {(isAdminPortal ||
-            panel === "register" ||
-            (panel === "login" && loginWay === "password")) && (
-            <div className="form-field">
-              <label>用户名</label>
-              <input
-                name="username"
-                required
-                minLength={panel === "register" ? 3 : 1}
-                placeholder={
-                  isAdminPortal
-                    ? "管理员账号"
-                    : panel === "register"
-                      ? "3～32 位，用于登录"
-                      : "请输入用户名"
-                }
-                value={form.username}
-                onChange={onChange}
-                autoComplete="username"
-              />
-            </div>
-          )}
-
-          {needCode && (
-            <div className="form-field">
-              <label>邮箱</label>
-              <div className="sms-inline">
+        <form className="auth-form" onSubmit={submit} noValidate>
+          {(isAdminPortal || (panel === "login" && loginWay === "password")) && (
+            <>
+              <div className="form-field">
+                <label>{isAdminPortal ? "管理员账号" : "账号"}</label>
                 <input
-                  name="email"
-                  type="email"
-                  required
-                  placeholder="用于接收验证码"
-                  value={form.email}
+                  name="account"
+                  value={form.account}
                   onChange={onChange}
-                  autoComplete="email"
+                  onBlur={() => blurValidate("account")}
+                  placeholder={isAdminPortal ? "管理员账号" : "手机号 / 用户名"}
+                  autoComplete="username"
                 />
-                <button type="button" className="logout-btn" onClick={sendCode} disabled={sending}>
-                  {sending ? "发送中…" : "获取验证码"}
-                </button>
+                <FieldError msg={fieldErr.account} />
               </div>
-            </div>
-          )}
-
-          {needCode && (
-            <div className="form-field">
-              <label>验证码</label>
-              <input
-                name="email_code"
-                required
-                inputMode="numeric"
-                maxLength={6}
-                placeholder="6 位邮箱验证码"
-                value={form.email_code}
-                onChange={onChange}
-              />
-            </div>
-          )}
-
-          {(isAdminPortal ||
-            panel === "register" ||
-            panel === "reset" ||
-            (panel === "login" && loginWay === "password")) && (
-            <div className="form-field">
-              <label>{panel === "reset" ? "新密码" : "密码"}</label>
-              <input
-                name="password"
-                type="password"
-                required
-                minLength={6}
-                placeholder={panel === "login" ? "请输入密码" : "至少 6 位"}
-                value={form.password}
-                onChange={onChange}
-                autoComplete={panel === "login" ? "current-password" : "new-password"}
-              />
-              {panel === "register" && form.password && (
-                <div className={`pwd-strength level-${strength.level}`}>
-                  <div className="pwd-strength-bar" />
-                  <span>强度：{strength.label}</span>
+              <div className="form-field">
+                <label>密码</label>
+                <PasswordInput
+                  name="password"
+                  value={form.password}
+                  onChange={onChange}
+                  placeholder="请输入密码"
+                  autoComplete="current-password"
+                />
+                <FieldError msg={fieldErr.password} />
+              </div>
+              {!isAdminPortal && (
+                <div className="auth-links">
+                  <Link to="/forgot-password" className="linkish">
+                    忘记密码？
+                  </Link>
                 </div>
               )}
-            </div>
+            </>
           )}
 
-          {panel === "login" && loginWay === "password" && (
-            <div className="login-links">
-              <button type="button" className="linkish" onClick={() => switchPanel("reset")}>
-                忘记密码？
-              </button>
-            </div>
+          {panel === "login" && loginWay === "email" && !isAdminPortal && (
+            <>
+              <div className="form-field">
+                <label>邮箱</label>
+                <div className="sms-inline">
+                  <input
+                    name="email"
+                    type="email"
+                    value={form.email}
+                    onChange={onChange}
+                    onBlur={() => blurValidate("email")}
+                    placeholder="请输入邮箱"
+                    autoComplete="email"
+                  />
+                  <button
+                    type="button"
+                    className="code-btn"
+                    disabled={sending || emailCd.active || !EMAIL_RE.test(form.email.trim())}
+                    onClick={sendEmailCode}
+                  >
+                    {emailCd.label}
+                  </button>
+                </div>
+                <FieldError msg={fieldErr.email} />
+              </div>
+              <div className="form-field">
+                <label>邮箱验证码</label>
+                <input
+                  name="email_code"
+                  inputMode="numeric"
+                  maxLength={8}
+                  value={form.email_code}
+                  onChange={onChange}
+                  onBlur={() => blurValidate("email_code")}
+                  placeholder="请输入验证码"
+                />
+                <FieldError msg={fieldErr.email_code} />
+              </div>
+            </>
           )}
 
-          {demoCode && (
-            <div className="demo-code">当前为演示通道，验证码：{demoCode}</div>
+          {panel === "login" && loginWay === "phone" && !isAdminPortal && (
+            <>
+              <div className="form-field">
+                <label>手机号</label>
+                <div className="sms-inline">
+                  <input
+                    name="phone"
+                    type="tel"
+                    inputMode="numeric"
+                    maxLength={11}
+                    value={form.phone}
+                    onChange={onChange}
+                    onBlur={() => blurValidate("phone")}
+                    placeholder="11 位手机号"
+                    autoComplete="tel"
+                  />
+                  <button
+                    type="button"
+                    className="code-btn"
+                    disabled={sending || smsCd.active || !PHONE_RE.test(form.phone.trim())}
+                    onClick={() => sendSms("phone_login")}
+                  >
+                    {smsCd.label}
+                  </button>
+                </div>
+                <FieldError msg={fieldErr.phone} />
+              </div>
+              <div className="form-field">
+                <label>短信验证码</label>
+                <input
+                  name="sms_code"
+                  inputMode="numeric"
+                  maxLength={8}
+                  value={form.sms_code}
+                  onChange={onChange}
+                  onBlur={() => blurValidate("sms_code")}
+                  placeholder="请输入短信验证码"
+                />
+                <FieldError msg={fieldErr.sms_code} />
+              </div>
+            </>
           )}
-          {info && <div className="form-ok">{info}</div>}
-          {error && <div className="form-error">{error}</div>}
 
-          <button type="submit" className="btn-primary" style={{ width: "100%" }} disabled={loading}>
+          {panel === "register" && !isAdminPortal && (
+            <>
+              <div className="form-field">
+                <label>手机号</label>
+                <div className="sms-inline">
+                  <input
+                    name="phone"
+                    type="tel"
+                    inputMode="numeric"
+                    maxLength={11}
+                    value={form.phone}
+                    onChange={onChange}
+                    onBlur={() => blurValidate("phone")}
+                    placeholder="11 位手机号"
+                    autoComplete="tel"
+                  />
+                  <button
+                    type="button"
+                    className="code-btn"
+                    disabled={sending || smsCd.active || !PHONE_RE.test(form.phone.trim())}
+                    onClick={() => sendSms("register")}
+                  >
+                    {smsCd.label}
+                  </button>
+                </div>
+                <FieldError msg={fieldErr.phone} />
+              </div>
+              <div className="form-field">
+                <label>短信验证码</label>
+                <input
+                  name="sms_code"
+                  inputMode="numeric"
+                  maxLength={8}
+                  value={form.sms_code}
+                  onChange={onChange}
+                  onBlur={() => blurValidate("sms_code")}
+                  placeholder="请输入短信验证码"
+                />
+                <FieldError msg={fieldErr.sms_code} />
+              </div>
+              <div className="form-field">
+                <label>设置密码</label>
+                <PasswordInput
+                  name="password"
+                  value={form.password}
+                  onChange={onChange}
+                  placeholder="至少 6 位"
+                  autoComplete="new-password"
+                />
+                <FieldError msg={fieldErr.password} />
+              </div>
+              <div className="form-field">
+                <label>确认密码</label>
+                <PasswordInput
+                  name="password2"
+                  value={form.password2}
+                  onChange={onChange}
+                  placeholder="再次输入密码"
+                  autoComplete="new-password"
+                />
+                <FieldError msg={fieldErr.password2} />
+              </div>
+              <label className="agree-row">
+                <input
+                  type="checkbox"
+                  checked={agree}
+                  onChange={(e) => {
+                    setAgree(e.target.checked);
+                    setFieldErr((fe) => ({ ...fe, agree: "" }));
+                  }}
+                />
+                <span>
+                  我已阅读并同意
+                  <AgreementLinks />
+                </span>
+              </label>
+              <FieldError msg={fieldErr.agree} />
+            </>
+          )}
+
+          {demoCode && <div className="demo-code">演示通道验证码：{demoCode}</div>}
+          {formError && <p className="form-error soft">{formError}</p>}
+
+          <button type="submit" className="btn-primary auth-submit" disabled={!canSubmit}>
             {loading
               ? "请稍候…"
-              : panel === "register"
-                ? "注册并进入"
-                : panel === "reset"
-                  ? "确认重置"
-                  : loginWay === "email"
-                    ? "验证码登录"
-                    : "登录"}
+              : isAdminPortal
+                ? "登录"
+                : panel === "register"
+                  ? "注册"
+                  : loginWay === "password"
+                    ? "账号密码登录"
+                    : loginWay === "email"
+                      ? "邮箱验证码登录"
+                      : "验证码登录"}
           </button>
-
-          {panel === "reset" && (
-            <button
-              type="button"
-              className="logout-btn"
-              style={{ width: "100%", marginTop: 10 }}
-              onClick={() => {
-                setLoginWay("password");
-                switchPanel("login");
-              }}
-            >
-              返回登录
-            </button>
-          )}
         </form>
 
-        <p className="login-hint">
-          {isAdminPortal
-            ? "仅管理员账号可进入。普通用户请打开用户端 /login，无法在此登录后台。"
-            : "验证码发送至用户邮箱。本页仅普通用户登录/注册。"}
-        </p>
+        {!isAdminPortal && panel === "login" && (
+          <p className="auth-footer-tip">
+            登录即代表同意
+            <AgreementLinks />
+          </p>
+        )}
+
+        {isAdminPortal && (
+          <p className="auth-footer-tip">仅管理员可进入。普通用户请打开 /login</p>
+        )}
       </div>
+
+      <LegalModal kind={legal} onClose={() => setLegal(null)} />
     </div>
   );
 }

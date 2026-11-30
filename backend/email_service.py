@@ -24,9 +24,20 @@ EMAIL_SCENES = {
     "register": "注册",
     "email_login": "邮箱登录",
     "reset_password": "找回密码",
+    "bind_email": "绑定邮箱",
     "admin_mfa": "管理员二次验证",
     "pay_confirm": "支付确认",
 }
+
+# 手机注册等产生的占位邮箱，不算「已绑定」
+PLACEHOLDER_EMAIL_SUFFIXES = ("@users.apex.local", "@apex.ai", "@phone.local")
+
+
+def is_real_email(email: str | None) -> bool:
+    e = (email or "").strip().lower()
+    if not e or "@" not in e:
+        return False
+    return not any(e.endswith(suf) for suf in PLACEHOLDER_EMAIL_SUFFIXES)
 
 
 def _reload() -> None:
