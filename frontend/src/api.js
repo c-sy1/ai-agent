@@ -4,22 +4,13 @@ function resolveApiUrl(path) {
   }
   if (typeof window === "undefined") return path;
 
-  const { protocol, hostname, port } = window.location;
-  const onAppServer =
-    protocol.startsWith("http") &&
-    (port === "8000" || (port === "" && hostname === "127.0.0.1"));
-
-  if (onAppServer) return path;
-
-  if (protocol === "file:" || port === "5173") {
+  const { protocol } = window.location;
+  // 浏览器打开本地 html：直连本机后端
+  if (protocol === "file:") {
     return `http://127.0.0.1:8000${path}`;
   }
-
-  if (protocol === "https:") {
-    return `http://127.0.0.1:8000${path}`;
-  }
-
-  return `http://127.0.0.1:8000${path}`;
+  // 开发机 Vite、公网 ECS 同源部署等：一律相对路径，避免写成 127.0.0.1 打到用户自己电脑
+  return path;
 }
 
 /** Resolve /generated/... assets for download/preview across 5173 and 8000. */
@@ -31,8 +22,8 @@ export function resolveAssetUrl(path) {
 
 export function isWrongPreviewPage() {
   if (typeof window === "undefined") return false;
-  const { protocol, port } = window.location;
-  return protocol === "https:" || (port !== "" && port !== "8000" && port !== "5173");
+  // 仅本地直接打开文件时提示；公网部署/Vite 开发都算正常入口
+  return window.location.protocol === "file:";
 }
 
 function authHeaders() {
@@ -77,7 +68,12 @@ async function request(path, options = {}) {
       throw new Error("请求超时，请稍后重试");
     }
     if (e instanceof TypeError || e.message === "Failed to fetch") {
-      throw new Error("网络连接失败，请确认后端已启动（127.0.0.1:8000）后重试");
+      const hint =
+        typeof window !== "undefined" &&
+        (window.location.hostname === "127.0.0.1" || window.location.hostname === "localhost")
+          ? "请确认本机后端已启动（127.0.0.1:8000）后重试"
+          : "请确认服务器后端服务正常，或稍后重试";
+      throw new Error(`网络连接失败，${hint}`);
     }
     throw e;
   } finally {

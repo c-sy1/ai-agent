@@ -112,7 +112,8 @@ from vip_service import (
 app = FastAPI(title="Apex AI API")
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    # 反射任意 Origin，兼容本机 Vite 与公网 IP:8000；同源部署时本来也不依赖 CORS
+    allow_origin_regex=r"https?://.*",
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
