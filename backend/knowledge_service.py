@@ -34,30 +34,57 @@ _SEED_DOCS = [
     },
     {
         "category": "常见问题",
-        "title": "VIP 有什么用",
+        "title": "VIP 充值怎么开通？",
         "content": (
-            "VIP 提供更高对话/生图额度，并解锁 AI 视频与 PPT 下载。"
-            "可在个人主页选择套餐，通过支付宝支付；支付成功后自动开通。"
-            "管理员也可在管理后台直接开通。"
+            "进入「个人中心」选择月卡 / 季卡 / 年卡套餐，确认订单后通过支付宝完成支付。"
+            "到账后一般会自动开通 VIP；若页面未刷新，可稍等片刻或手动刷新查看状态。"
+            "支付异常时请保留订单号，在「帮助与知识库 → 我的反馈工单」提交反馈。"
+        ),
+    },
+    {
+        "category": "常见问题",
+        "title": "文档上传有什么要求？",
+        "content": (
+            "知识库资料由管理员在管理端维护；用户端可在「帮助与知识库」浏览公共 FAQ。"
+            "对话中上传图片用于修图/识别时，建议使用常见格式（JPG / PNG / WebP），单张不超过 10MB。"
+            "上传失败可检查网络后重试，或提交反馈并附上截图。"
+        ),
+    },
+    {
+        "category": "常见问题",
+        "title": "优惠券怎么使用？",
+        "content": (
+            "若账户中有可用优惠券，开通 VIP 下单时会自动展示可用券并选择抵扣。"
+            "每笔订单通常仅可使用一张券；过期、已核销或未满足门槛的券不可用。"
+            "券码异常或抵扣未生效时，请携带订单编号提交反馈，管理员将尽快核查。"
         ),
     },
     {
         "category": "常见问题",
         "title": "验证码收不到怎么办",
         "content": (
-            "当前登录/找回密码优先使用邮箱验证码（SMTP）。请确认邮箱填写正确，并检查垃圾箱。"
-            "若仍为演示模式，页面可能直接回显验证码。短信通道需企业资质，个人环境通常不可用。"
+            "登录 / 找回密码优先使用手机号或邮箱验证码。请确认号码或邮箱填写正确，并检查垃圾箱。"
+            "若仍收不到，可稍后再试或联系管理员排查通道配置。"
         ),
     },
     {
         "category": "业务资料",
         "title": "知识库如何被对话使用",
         "content": (
-            "你在知识库保存的文档，会在用户提问时按关键词自动检索。"
+            "管理端维护的公共知识库文档，会在用户提问时按关键词自动检索。"
             "命中后内容会注入回答上下文，并在回复末尾标注「已参考知识库」。"
             "适合放产品说明、业务口径、FAQ 等，避免模型凭空编造。"
         ),
     },
+]
+
+# 即使库里已有旧文档，也补齐帮助页需要的 FAQ 标题
+_FAQ_ENSURE = [
+    d for d in _SEED_DOCS if d["category"] == "常见问题" and "VIP 充值" in d["title"]
+] + [
+    d for d in _SEED_DOCS if d["category"] == "常见问题" and "文档上传" in d["title"]
+] + [
+    d for d in _SEED_DOCS if d["category"] == "常见问题" and "优惠券" in d["title"]
 ]
 
 
@@ -72,17 +99,37 @@ def migrate_legacy_categories(db: Session) -> None:
 
 def ensure_seed_docs(db: Session) -> None:
     migrate_legacy_categories(db)
-    if db.query(KnowledgeDoc).count() > 0:
-        return
-    for item in _SEED_DOCS:
-        db.add(
-            KnowledgeDoc(
-                category=item["category"],
-                title=item["title"],
-                content=item["content"],
-                user_id=0,
+    if db.query(KnowledgeDoc).count() == 0:
+        for item in _SEED_DOCS:
+            db.add(
+                KnowledgeDoc(
+                    category=item["category"],
+                    title=item["title"],
+                    content=item["content"],
+                    user_id=0,
+                )
             )
+        db.commit()
+        return
+
+    for item in _FAQ_ENSURE:
+        exists = (
+            db.query(KnowledgeDoc)
+            .filter(
+                KnowledgeDoc.category == "常见问题",
+                KnowledgeDoc.title == item["title"],
+            )
+            .first()
         )
+        if exists is None:
+            db.add(
+                KnowledgeDoc(
+                    category=item["category"],
+                    title=item["title"],
+                    content=item["content"],
+                    user_id=0,
+                )
+            )
     db.commit()
 
 

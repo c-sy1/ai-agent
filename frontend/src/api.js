@@ -239,6 +239,16 @@ export const api = {
     request("/api/knowledge/docs", { method: "POST", body: JSON.stringify(body) }),
   knowledgeRemove: (id) =>
     request(`/api/knowledge/docs/${id}/remove`, { method: "POST", body: "{}" }),
+  mySupportTickets: () => request("/api/support/tickets"),
+  mySupportTicket: (id) => request(`/api/support/tickets/${id}`),
+  createSupportTicket: (body) =>
+    request("/api/support/tickets", { method: "POST", body: JSON.stringify(body) }),
+  adminSupportTickets: () => request("/api/admin/support/tickets"),
+  adminSupportReply: (id, body) =>
+    request(`/api/admin/support/tickets/${id}/reply`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
 };
 
 /** 用户端 / 管理端分两套会话，避免两个标签页互相顶号 */

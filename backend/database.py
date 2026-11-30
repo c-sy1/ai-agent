@@ -271,6 +271,35 @@ class KnowledgeDoc(Base):
     )
 
 
+class SupportTicket(Base):
+    """用户反馈工单。"""
+
+    __tablename__ = "support_tickets"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    user_id = Column(
+        Integer,
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    ticket_type = Column(String(40), nullable=False, default="其他")
+    title = Column(String(200), nullable=False, default="")
+    description = Column(Text, nullable=False, default="")
+    screenshot_url = Column(String(500), nullable=False, default="")
+    order_no = Column(String(64), nullable=False, default="")
+    status = Column(String(20), nullable=False, default="pending")  # pending|processing|replied
+    admin_reply = Column(Text, nullable=False, default="")
+    replied_at = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, nullable=False, server_default=func.now())
+    updated_at = Column(
+        DateTime,
+        nullable=False,
+        server_default=func.now(),
+        onupdate=func.now(),
+    )
+
+
 def _migrate_tool_columns():
     from sqlalchemy import inspect, text
 
@@ -347,6 +376,95 @@ def _migrate_tool_columns():
                         "ALTER TABLE chat_feedbacks ADD COLUMN issue_tag VARCHAR(40) NOT NULL DEFAULT ''"
                     )
                 )
+        if "support_tickets" in tables:
+            snames = {c["name"] for c in insp.get_columns("support_tickets")}
+            # 旧版优惠券工单（category/content/…）与新版字段冲突：重建并迁移数据
+            if "category" in snames or "content" in snames or "granted_coupon_code" in snames:
+                conn.execute(
+                    text(
+                        """
+                        CREATE TABLE IF NOT EXISTS support_tickets_new (
+                            id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
+                            user_id INTEGER NOT NULL,
+                            ticket_type VARCHAR(40) NOT NULL DEFAULT '其他',
+                            title VARCHAR(200) NOT NULL DEFAULT '',
+                            description TEXT NOT NULL DEFAULT '',
+                            screenshot_url VARCHAR(500) NOT NULL DEFAULT '',
+                            order_no VARCHAR(64) NOT NULL DEFAULT '',
+                            status VARCHAR(20) NOT NULL DEFAULT 'pending',
+                            admin_reply TEXT NOT NULL DEFAULT '',
+                            replied_at DATETIME,
+                            created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                            updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                            FOREIGN KEY(user_id) REFERENCES users (id) ON DELETE CASCADE
+                        )
+                        """
+                    )
+                )
+                conn.execute(
+                    text(
+                        """
+                        INSERT INTO support_tickets_new
+                            (id, user_id, ticket_type, title, description, screenshot_url,
+                             order_no, status, admin_reply, replied_at, created_at, updated_at)
+                        SELECT
+                            id,
+                            user_id,
+                            COALESCE(NULLIF(ticket_type, ''), NULLIF(category, ''), '其他'),
+                            COALESCE(title, ''),
+                            COALESCE(NULLIF(description, ''), NULLIF(content, ''), ''),
+                            COALESCE(screenshot_url, ''),
+                            COALESCE(order_no, ''),
+                            CASE
+                                WHEN status IN ('resolved', 'done', 'closed') THEN 'replied'
+                                ELSE COALESCE(NULLIF(status, ''), 'pending')
+                            END,
+                            COALESCE(admin_reply, ''),
+                            replied_at,
+                            created_at,
+                            updated_at
+                        FROM support_tickets
+                        """
+                    )
+                )
+                conn.execute(text("DROP TABLE support_tickets"))
+                conn.execute(text("ALTER TABLE support_tickets_new RENAME TO support_tickets"))
+                conn.execute(
+                    text(
+                        "CREATE INDEX IF NOT EXISTS ix_support_tickets_user_id ON support_tickets (user_id)"
+                    )
+                )
+            else:
+                if "ticket_type" not in snames:
+                    conn.execute(
+                        text(
+                            "ALTER TABLE support_tickets ADD COLUMN ticket_type VARCHAR(40) NOT NULL DEFAULT '其他'"
+                        )
+                    )
+                if "description" not in snames:
+                    conn.execute(
+                        text(
+                            "ALTER TABLE support_tickets ADD COLUMN description TEXT NOT NULL DEFAULT ''"
+                        )
+                    )
+                if "screenshot_url" not in snames:
+                    conn.execute(
+                        text(
+                            "ALTER TABLE support_tickets ADD COLUMN screenshot_url VARCHAR(500) NOT NULL DEFAULT ''"
+                        )
+                    )
+                if "order_no" not in snames:
+                    conn.execute(
+                        text(
+                            "ALTER TABLE support_tickets ADD COLUMN order_no VARCHAR(64) NOT NULL DEFAULT ''"
+                        )
+                    )
+                if "replied_at" not in snames:
+                    conn.execute(
+                        text("ALTER TABLE support_tickets ADD COLUMN replied_at DATETIME")
+                    )
+
+
 def init_db():
     Base.metadata.create_all(engine)
     _migrate_tool_columns()

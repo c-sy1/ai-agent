@@ -55,6 +55,36 @@ function FieldError({ msg }) {
   return <p className="field-hint-error">{msg}</p>;
 }
 
+function EyeIcon({ off = false }) {
+  if (off) {
+    return (
+      <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+        <path
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.8"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          d="M3 3l18 18M10.6 10.6a2 2 0 0 0 2.8 2.8M9.9 5.1A9.8 9.8 0 0 1 12 4.8c5 0 8.5 4.3 9.8 6.2a1.2 1.2 0 0 1 0 1.4c-.5.8-1.5 2.1-2.9 3.3M6.1 6.1C4.4 7.4 3.2 9 2.2 10.4a1.2 1.2 0 0 0 0 1.4C3.5 13.7 7 18 12 18c1.3 0 2.5-.3 3.6-.7"
+        />
+      </svg>
+    );
+  }
+  return (
+    <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+      <path
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.8"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        d="M2.2 11.3C3.5 9.3 7 5 12 5s8.5 4.3 9.8 6.3a1.2 1.2 0 0 1 0 1.4C20.5 14.7 17 19 12 19s-8.5-4.3-9.8-6.3a1.2 1.2 0 0 1 0-1.4Z"
+      />
+      <circle cx="12" cy="12" r="3" fill="none" stroke="currentColor" strokeWidth="1.8" />
+    </svg>
+  );
+}
+
 function PasswordInput({ name, value, onChange, placeholder, autoComplete }) {
   const [show, setShow] = useState(false);
   return (
@@ -73,7 +103,7 @@ function PasswordInput({ name, value, onChange, placeholder, autoComplete }) {
         aria-label={show ? "隐藏密码" : "显示密码"}
         onClick={() => setShow((v) => !v)}
       >
-        {show ? "隐藏" : "显示"}
+        <EyeIcon off={show} />
       </button>
     </div>
   );

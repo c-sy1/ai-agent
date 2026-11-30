@@ -37,7 +37,7 @@ export default function AppLayout() {
             to="/knowledge"
             className={({ isActive }) => `nav-item${isActive ? " active" : ""}`}
           >
-            📚 知识库
+            📚 帮助与知识库
           </NavLink>
           <NavLink to="/agents" className={({ isActive }) => `nav-item${isActive ? " active" : ""}`}>
             🤖 智能体

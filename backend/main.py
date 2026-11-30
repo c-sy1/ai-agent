@@ -35,7 +35,7 @@ from map_service import (
     realtime_enabled,
 )
 
-from media_service import GENERATED_ROOT, MediaError
+from media_service import GENERATED_ROOT, MediaError, save_upload_image
 from database import (
     AdminOpLog,
     Agent,
@@ -46,6 +46,7 @@ from database import (
     KnowledgeDoc,
     RechargeOrder,
     SmsLog,
+    SupportTicket,
     Tool,
     User,
     SessionLocal,
@@ -1448,6 +1449,139 @@ def knowledge_remove(
     db.delete(row)
     db.commit()
     return {"code": 200, "msg": "已删除"}
+
+
+TICKET_TYPES = ["VIP充值", "文档上传", "优惠券使用", "功能异常", "其他"]
+TICKET_STATUSES = {"pending", "processing", "replied"}
+
+
+class SupportTicketCreateReq(BaseModel):
+    ticket_type: str = "其他"
+    description: str
+    screenshot_base64: str = ""
+    order_no: str = ""
+
+
+class AdminTicketReplyReq(BaseModel):
+    admin_reply: str
+    status: str = "replied"
+
+
+def _ticket_row(db: Session, t: SupportTicket) -> dict:
+    user = db.get(User, t.user_id)
+    return {
+        "id": t.id,
+        "user_id": t.user_id,
+        "username": user.username if user else "",
+        "nickname": (user.nickname if user else "") or "",
+        "ticket_type": t.ticket_type,
+        "title": t.title or t.ticket_type,
+        "description": t.description or "",
+        "screenshot_url": t.screenshot_url or "",
+        "order_no": t.order_no or "",
+        "status": t.status or "pending",
+        "admin_reply": t.admin_reply or "",
+        "replied_at": t.replied_at.isoformat() if t.replied_at else "",
+        "created_at": t.created_at.isoformat() if t.created_at else "",
+    }
+
+
+@app.get("/api/support/tickets")
+def my_support_tickets(
+    db: Session = Depends(get_db),
+    auth: User = Depends(get_current_user),
+):
+    rows = (
+        db.query(SupportTicket)
+        .filter(SupportTicket.user_id == auth.id)
+        .order_by(SupportTicket.id.desc())
+        .all()
+    )
+    return {"code": 200, "data": [_ticket_row(db, t) for t in rows]}
+
+
+@app.get("/api/support/tickets/{ticket_id}")
+def my_support_ticket_detail(
+    ticket_id: int,
+    db: Session = Depends(get_db),
+    auth: User = Depends(get_current_user),
+):
+    row = db.get(SupportTicket, ticket_id)
+    if row is None or (row.user_id != auth.id and not auth.is_admin):
+        raise HTTPException(status_code=404, detail="工单不存在")
+    return {"code": 200, "data": _ticket_row(db, row)}
+
+
+@app.post("/api/support/tickets")
+def create_support_ticket(
+    req: SupportTicketCreateReq,
+    db: Session = Depends(get_db),
+    auth: User = Depends(get_current_user),
+):
+    ttype = (req.ticket_type or "").strip() or "其他"
+    if ttype not in TICKET_TYPES:
+        raise HTTPException(status_code=400, detail=f"反馈类型无效：{' / '.join(TICKET_TYPES)}")
+    desc = (req.description or "").strip()
+    if len(desc) < 5:
+        raise HTTPException(status_code=400, detail="请填写至少 5 个字的问题描述")
+    screenshot_url = ""
+    if (req.screenshot_base64 or "").strip():
+        try:
+            screenshot_url = save_upload_image(req.screenshot_base64)
+        except MediaError as e:
+            raise HTTPException(status_code=400, detail=str(e)) from e
+    order_no = (req.order_no or "").strip()[:64]
+    title = f"{ttype}反馈"
+    row = SupportTicket(
+        user_id=auth.id,
+        ticket_type=ttype,
+        title=title,
+        description=desc[:4000],
+        screenshot_url=screenshot_url,
+        order_no=order_no,
+        status="pending",
+        admin_reply="",
+    )
+    db.add(row)
+    db.commit()
+    db.refresh(row)
+    return {"code": 200, "msg": "反馈已提交", "data": _ticket_row(db, row)}
+
+
+@app.get("/api/admin/support/tickets")
+def admin_support_tickets(
+    db: Session = Depends(get_db),
+    auth: User = Depends(get_current_user),
+):
+    require_admin(auth)
+    rows = db.query(SupportTicket).order_by(SupportTicket.id.desc()).limit(200).all()
+    return {"code": 200, "data": [_ticket_row(db, t) for t in rows]}
+
+
+@app.post("/api/admin/support/tickets/{ticket_id}/reply")
+def admin_support_reply(
+    ticket_id: int,
+    req: AdminTicketReplyReq,
+    db: Session = Depends(get_db),
+    auth: User = Depends(get_current_user),
+):
+    require_admin(auth)
+    row = db.get(SupportTicket, ticket_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="工单不存在")
+    reply = (req.admin_reply or "").strip()
+    if not reply:
+        raise HTTPException(status_code=400, detail="请填写回复内容")
+    status = (req.status or "replied").strip().lower()
+    if status not in TICKET_STATUSES:
+        raise HTTPException(status_code=400, detail="状态无效")
+    row.admin_reply = reply[:4000]
+    row.status = status
+    if status == "replied":
+        row.replied_at = datetime.utcnow()
+    db.commit()
+    db.refresh(row)
+    return {"code": 200, "msg": "已回复", "data": _ticket_row(db, row)}
 
 
 @app.get("/api/session/{user_id}/history")
