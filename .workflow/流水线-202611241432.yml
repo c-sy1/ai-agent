@@ -54,11 +54,15 @@ stages:
       if [ ! -d "$APP_DIR/.git" ]; then
         sudo mkdir -p "$APP_DIR"
         sudo chown -R "${USER}:${USER}" "$APP_DIR" || true
-        git clone https://github.com/c-sy1/ai-agent.git "$APP_DIR"
+        git clone https://gitee.com/ccc_59_0/ai-agent.git "$APP_DIR"
       fi
       cd "$APP_DIR"
+      # Gitee Go 通道：先从 Gitee 拉最新，再部署（避免 GitHub 网络不通）
+      git remote set-url gitee https://gitee.com/ccc_59_0/ai-agent.git 2>/dev/null || git remote add gitee https://gitee.com/ccc_59_0/ai-agent.git
+      git fetch gitee master
+      git reset --hard gitee/master
       chmod +x deploy.sh
-      bash deploy.sh
+      DEPLOY_SKIP_GIT=1 bash deploy.sh
     hostGroupID:
       ID: apex-aliyun
       hostID:

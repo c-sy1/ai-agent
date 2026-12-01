@@ -18,12 +18,29 @@ else
   echo "提示：未安装 flock，跳过部署互斥锁"
 fi
 
-echo "[1/5] git sync (GitHub)"
-git remote set-url origin https://github.com/c-sy1/ai-agent.git || true
-git fetch origin master
-# 丢弃服务器上对已跟踪文件的本地改动，避免挡住更新（.env / keys 一般在 .gitignore）
-git reset --hard origin/master
-git clean -fd -e backend/.env -e backend/keys -e backend/apex_ai.db -e backend/.venv -e frontend/node_modules
+echo "[1/5] git sync"
+if [[ "${DEPLOY_SKIP_GIT:-}" == "1" ]]; then
+  echo "跳过 git sync（流水线已把代码同步到本机）"
+else
+  # 默认 GitHub；不通时自动回退 Gitee，保证双通道都能发版
+  SYNC_OK=0
+  if git remote set-url origin https://github.com/c-sy1/ai-agent.git \
+    && git fetch origin master; then
+    SYNC_OK=1
+    echo "已从 GitHub 同步"
+  elif git remote set-url origin https://gitee.com/ccc_59_0/ai-agent.git \
+    && git fetch origin master; then
+    SYNC_OK=1
+    echo "GitHub 不可达，已从 Gitee 同步"
+  fi
+  if [[ "$SYNC_OK" -ne 1 ]]; then
+    echo "GitHub / Gitee 均无法 fetch，部署中止"
+    exit 1
+  fi
+  # 丢弃服务器上对已跟踪文件的本地改动，避免挡住更新（.env / keys 一般在 .gitignore）
+  git reset --hard origin/master
+  git clean -fd -e backend/.env -e backend/keys -e backend/apex_ai.db -e backend/.venv -e frontend/node_modules
+fi
 
 
 echo "[2/5] Python 依赖"
