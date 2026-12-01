@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { api, clearSession, setSession } from "../api";
 
 const PHONE_RE = /^1\d{10}$/;
@@ -149,8 +149,11 @@ function useCountdown(seconds = 60) {
 
 export default function Login({ portal = "user" }) {
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
   const isAdminPortal = portal === "admin";
-  const [panel, setPanel] = useState("login"); // login | register
+  const initialPanel =
+    !isAdminPortal && searchParams.get("tab") === "register" ? "register" : "login";
+  const [panel, setPanel] = useState(initialPanel); // login | register
   const [loginWay, setLoginWay] = useState("password"); // password | email | phone
   const [loading, setLoading] = useState(false);
   const [sending, setSending] = useState(false);
@@ -369,6 +372,7 @@ export default function Login({ portal = "user" }) {
               className={panel === "login" ? "active" : ""}
               onClick={() => {
                 setPanel("login");
+                setSearchParams({}, { replace: true });
                 setFormError("");
                 setFieldErr({});
                 setDemoCode("");
@@ -381,6 +385,7 @@ export default function Login({ portal = "user" }) {
               className={panel === "register" ? "active" : ""}
               onClick={() => {
                 setPanel("register");
+                setSearchParams({ tab: "register" }, { replace: true });
                 setFormError("");
                 setFieldErr({});
                 setDemoCode("");
