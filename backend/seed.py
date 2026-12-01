@@ -18,6 +18,26 @@ from knowledge_service import ensure_seed_docs
 
 DATA_FILE = Path(__file__).parent / "seed_data.json"
 
+# 答辩/演示常用账号：仅当该用户 phone 为空且号码未被占用时写入
+_DEMO_PHONE_BINDINGS = (
+    ("csy", "13485431334"),
+)
+
+
+def _ensure_demo_phone_bindings(db) -> None:
+    for username, phone in _DEMO_PHONE_BINDINGS:
+        user = db.query(User).filter(User.username == username).first()
+        if user is None:
+            continue
+        if (getattr(user, "phone", None) or "").strip():
+            continue
+        taken = db.query(User).filter(User.phone == phone).first()
+        if taken is not None:
+            continue
+        user.phone = phone
+        db.add(user)
+    db.commit()
+
 
 def _tool_from_json(item: dict) -> Tool:
     return Tool(
@@ -113,6 +133,9 @@ def seed():
 
         db.commit()
         ensure_seed_docs(db)
+
+        # 演示账号补齐手机号绑定，保证「手机验证码登录」能识别到对应用户
+        _ensure_demo_phone_bindings(db)
 
         if demo and db.query(Conversation).filter(Conversation.user_id == demo.id).count() == 0:
             pm_agent = db.query(Agent).filter(Agent.name == "智囊折叠器").first()

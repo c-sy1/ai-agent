@@ -377,7 +377,10 @@ def login(req: LoginReq, request: Request, db: Session = Depends(get_db)):
         raise
 
     if re.fullmatch(r"1\d{10}", account):
+        # 手机号既可走 phone 字段，也可兼容用户名=手机号
         user = user_by_phone(db, account)
+        if user is None:
+            user = db.query(User).filter(User.username == account).first()
     else:
         user = db.query(User).filter(User.username == account).first()
 
@@ -392,6 +395,14 @@ def login(req: LoginReq, request: Request, db: Session = Depends(get_db)):
         user.password = hash_password(req.password)
         db.commit()
         db.refresh(user)
+
+    # 用手机号+密码登录成功时，自动写回 phone，便于后续短信验证码登录识别同一账号
+    if re.fullmatch(r"1\d{10}", account) and not (getattr(user, "phone", None) or "").strip():
+        occupied = user_by_phone(db, account)
+        if occupied is None or occupied.id == user.id:
+            user.phone = account
+            db.commit()
+            db.refresh(user)
 
     clear_login_failures(account, ip)
     note_remote_login(db, user, ip)
@@ -414,7 +425,10 @@ def sms_send(req: SmsSendReq, db: Session = Depends(get_db)):
     if scene == "phone_login":
         target = user_by_phone(db, phone)
         if target is None:
-            raise HTTPException(status_code=404, detail="该手机号尚未绑定账号")
+            raise HTTPException(
+                status_code=404,
+                detail="该手机号尚未绑定账号。请先用账号密码登录，在个人中心绑定该手机号后再用验证码登录",
+            )
         if int(getattr(target, "is_admin", 0) or 0) == 1:
             raise HTTPException(
                 status_code=403,

@@ -483,7 +483,20 @@ def assert_phone_free(db: Session, phone: str, except_user_id: int | None = None
 
 
 def user_by_phone(db: Session, phone: str) -> User | None:
-    return db.query(User).filter(User.phone == normalize_phone(phone)).first()
+    """按手机号找账号：优先 phone 字段；若无绑定则兼容「用户名就是手机号」的老数据。"""
+    p = normalize_phone(phone)
+    user = db.query(User).filter(User.phone == p).first()
+    if user is not None:
+        return user
+    # 兼容：注册时把手机号当用户名，但 phone 列为空
+    user = db.query(User).filter(User.username == p).first()
+    if user is not None and not (getattr(user, "phone", None) or "").strip():
+        user.phone = p
+        db.add(user)
+        db.commit()
+        db.refresh(user)
+        return user
+    return None
 
 
 def notify_user(db: Session, user: User | None, scene: str, content: str) -> None:
