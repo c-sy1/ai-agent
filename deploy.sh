@@ -7,11 +7,15 @@ set -euo pipefail
 APP_DIR="${APP_DIR:-/opt/apex-ai}"
 cd "$APP_DIR"
 
-# 防止 GitHub Actions 与 Gitee Go 同时部署互相踩踏
-exec 9>/tmp/apex-ai-deploy.lock
-if ! flock -n 9; then
-  echo "另一路部署正在进行，本进程退出（避免并发）"
-  exit 0
+# 防止 GitHub Actions 与 Gitee Go 同时部署互相踩踏（无 flock 命令时跳过，避免整次失败）
+if command -v flock >/dev/null 2>&1; then
+  exec 9>/tmp/apex-ai-deploy.lock
+  if ! flock -n 9; then
+    echo "另一路部署正在进行，本进程退出（避免并发）"
+    exit 0
+  fi
+else
+  echo "提示：未安装 flock，跳过部署互斥锁"
 fi
 
 echo "[1/5] git sync (GitHub)"

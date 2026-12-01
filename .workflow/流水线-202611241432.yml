@@ -1,16 +1,37 @@
 version: "1.0"
 name: 部署到阿里云 ECS
 displayName: 部署到阿里云 ECS（与 GitHub Actions 共用 deploy.sh）
-# 说明：
-# 1. 服务器代码以 GitHub origin/master 为准（deploy.sh 会 fetch GitHub）
-# 2. 因此推送时请同时 push GitHub + Gitee（可用 push-both.bat）
-# 3. Gitee Go 负责「再跑一遍部署」；构建在 ECS 上由 deploy.sh 完成，避免流水线与服务器两套构建不一致
+# Gitee 的 deploy@agent 需要上一阶段产物；真正构建仍在 ECS 的 deploy.sh 里完成。
 triggers:
   trigger: auto
   push:
     - matchType: PRECISE
       branch: master
 stages:
+- name: 构建
+  displayName: 占位产物（供主机部署步骤依赖）
+  strategy: naturally
+  trigger: auto
+  steps:
+  - step: build@nodejs
+    name: nodejs_build
+    displayName: 生成占位产物
+    nodeVersion: 20.10.0
+    commands:
+    - mkdir -p .gitee_deploy_placeholder
+    - echo "deploy-via-deploy.sh" > .gitee_deploy_placeholder/README.txt
+    artifacts:
+    - name: BUILD_ARTIFACT
+      path:
+      - .gitee_deploy_placeholder
+      type: .tar.gz
+    caches: []
+    notify: []
+    strategy:
+      retry: "0"
+      resource:
+        cpu: "1"
+        memory: "2"
 - name: 部署
   displayName: 主机执行 deploy.sh
   strategy: naturally
@@ -19,12 +40,20 @@ stages:
   - step: deploy@agent
     name: host_deploy
     displayName: 主机部署
+    deployArtifact:
+    - name: output
+      target: "~/gitee_go/deploy"
+      source: build
+      dependArtifact: BUILD_ARTIFACT
+      artifactRepository: default
+      artifactName: output
+      artifactVersion: latest
     script: |-
       set -e
       APP_DIR=/opt/apex-ai
       if [ ! -d "$APP_DIR/.git" ]; then
         sudo mkdir -p "$APP_DIR"
-        sudo chown -R "$USER:$USER" "$APP_DIR"
+        sudo chown -R "${USER}:${USER}" "$APP_DIR" || true
         git clone https://github.com/c-sy1/ai-agent.git "$APP_DIR"
       fi
       cd "$APP_DIR"
