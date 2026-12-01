@@ -344,12 +344,28 @@ git push
 
 # 第九部分：答辩 30 秒
 
-「代码托管在 GitHub。创建仓库并 push 上传后，服务器克隆运行。我们配置了自托管 Runner 与 Actions：每次 push master 自动执行 deploy.sh，构建前端并用 systemd 重启后端，形成完整 CI/CD。Actions 页面可查看发布记录，公网可访问最新站点。」
+「代码同时托管在 GitHub 和 Gitee。推送后 GitHub Actions 经 SSH、Gitee Go 经主机 Agent，都执行同一套 deploy.sh：拉代码、构建前端、systemd 重启服务。两边流水线都能看发布记录，公网 IP:8000 访问最新站点。」
 
 ---
 
-# 第十部分：和 Gitee 的关系
+# 第十部分：GitHub Actions + Gitee Go 双通道
 
-- **当前主流程：GitHub + 自托管 Runner 自动部署**  
-- Gitee 仓库可作备份（远程名常为 `gitee`）  
-- 本机默认 `git push` 推 GitHub（`origin`）
+两边**都要用**时，推荐这样：
+
+| 通道 | 触发 | 做什么 |
+|------|------|--------|
+| **GitHub Actions** | `git push origin master` | SSH 登录 ECS 执行 `deploy.sh` |
+| **Gitee Go** | `git push gitee master` | 主机 Agent 执行同一套 `deploy.sh` |
+
+要点：
+
+1. **服务器拉代码以 GitHub 为准**（`deploy.sh` 里 `fetch origin/master`）  
+2. 所以请**两边都推**，不要只推 Gitee：双击根目录 **`push-both.bat`**，或：
+   ```bash
+   git push origin master
+   git push gitee master
+   ```
+3. 两路可能几乎同时跑，`deploy.sh` 用文件锁，避免并发踩踏  
+4. 看结果：GitHub → Actions；Gitee → 仓库流水线；网站 `http://公网IP:8000`
+
+答辩可说：「双 CI/CD——GitHub Actions 与 Gitee Go 都调用同一 deploy.sh，代码双远程托管，发布可互相兜底。」

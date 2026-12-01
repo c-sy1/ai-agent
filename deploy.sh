@@ -1,11 +1,20 @@
 #!/usr/bin/env bash
-# Apex AI 一键部署（服务器执行；也可被 GitHub Actions 通过 SSH 调用）
+# Apex AI 一键部署（服务器执行）
+# 可由 GitHub Actions（SSH）或 Gitee Go（主机 Agent）调用；两边共用本脚本。
+# 代码源以 GitHub origin/master 为准，故日常请 GitHub + Gitee 一起推（push-both.bat）。
 set -euo pipefail
 
 APP_DIR="${APP_DIR:-/opt/apex-ai}"
 cd "$APP_DIR"
 
-echo "[1/4] git sync (GitHub)"
+# 防止 GitHub Actions 与 Gitee Go 同时部署互相踩踏
+exec 9>/tmp/apex-ai-deploy.lock
+if ! flock -n 9; then
+  echo "另一路部署正在进行，本进程退出（避免并发）"
+  exit 0
+fi
+
+echo "[1/5] git sync (GitHub)"
 git remote set-url origin https://github.com/c-sy1/ai-agent.git || true
 git fetch origin master
 # 丢弃服务器上对已跟踪文件的本地改动，避免挡住更新（.env / keys 一般在 .gitignore）
