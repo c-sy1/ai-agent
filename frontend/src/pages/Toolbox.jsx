@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
-import { api } from "../api";
+import { api, getSession } from "../api";
 import ToolPanel from "../components/ToolPanel";
 
 const OFFICIAL_GRADIENTS = [
@@ -10,7 +10,25 @@ const OFFICIAL_GRADIENTS = [
   "linear-gradient(135deg,#ffeaa7,#fdcb6e)",
 ];
 
+function toolBadges(tool) {
+  const name = tool?.name || "";
+  const tags = [];
+  if (tool?.vip_required || name.includes("PPT") || name.includes("视频")) {
+    tags.push({ key: "vip", text: "VIP 畅用", tone: "vip" });
+  } else if (name.includes("画") || name.includes("图") || name.includes("修")) {
+    tags.push({ key: "free", text: "今日可试用", tone: "free" });
+  } else {
+    tags.push({ key: "open", text: "立即体验", tone: "open" });
+  }
+  if (tool?.tag) tags.push({ key: "tag", text: tool.tag, tone: "tag" });
+  if (name.includes("写作") || name.includes("翻译") || name.includes("PPT")) {
+    tags.push({ key: "hot", text: "热门", tone: "hot" });
+  }
+  return tags.slice(0, 2);
+}
+
 function ToolCard({ tool, variant, gradient, onOpen }) {
+  const badges = toolBadges(tool);
   const clickable = { cursor: "pointer", transition: "transform 0.15s ease, box-shadow 0.15s ease" };
   const hoverProps = {
     onMouseEnter: (e) => {
@@ -34,16 +52,18 @@ function ToolCard({ tool, variant, gradient, onOpen }) {
         onKeyDown={(e) => e.key === "Enter" && onOpen(tool)}
         {...hoverProps}
       >
+        <div className="tool-card-badges">
+          {badges.map((b) => (
+            <span key={b.key} className={`tool-badge tone-${b.tone}`}>
+              {b.text}
+            </span>
+          ))}
+        </div>
         <span style={{ fontSize: 32 }}>{tool.icon}</span>
-        {tool.tag && (
-          <span className="chip" style={{ display: "inline-block", marginTop: 8 }}>
-            {tool.tag}
-          </span>
-        )}
         <h3>{tool.name}</h3>
         <p style={{ fontSize: 13, margin: "0 0 8px", opacity: 0.95 }}>{tool.description}</p>
         <span className="chip" style={{ background: "rgba(255,255,255,0.25)", border: "none" }}>
-          点击使用 →
+          点开即用 →
         </span>
       </div>
     );
@@ -61,9 +81,16 @@ function ToolCard({ tool, variant, gradient, onOpen }) {
     >
       <span style={{ fontSize: 28 }}>{tool.icon}</span>
       <div>
+        <div className="tool-card-badges compact">
+          {badges.map((b) => (
+            <span key={b.key} className={`tool-badge tone-${b.tone}`}>
+              {b.text}
+            </span>
+          ))}
+        </div>
         <strong>{tool.name}</strong>
         <p style={{ margin: "6px 0 0", fontSize: 13, color: "#636e72" }}>{tool.description}</p>
-        <span style={{ fontSize: 12, color: "#6c5ce7", fontWeight: 600 }}>点击使用</span>
+        <span style={{ fontSize: 12, color: "#6c5ce7", fontWeight: 600 }}>免费点开试用</span>
       </div>
     </div>
   );
@@ -72,11 +99,14 @@ function ToolCard({ tool, variant, gradient, onOpen }) {
 export default function Toolbox() {
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
+  const session = getSession();
   const [all, setAll] = useState([]);
   const [q, setQ] = useState(searchParams.get("q") || "");
   const [activeTool, setActiveTool] = useState(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
+  const [usage, setUsage] = useState(null);
+  const [isVip, setIsVip] = useState(Boolean(session?.is_vip));
 
   const openTool = (tool) => {
     const name = tool?.name || "";
@@ -100,7 +130,6 @@ export default function Toolbox() {
         const list = r.data || [];
         setAll(list);
         setError("");
-        // 侧边栏「照片修复」：自动打开匹配工具
         const keyword = (searchParams.get("q") || "").trim();
         if (keyword) {
           const hit = list.find(
@@ -120,6 +149,22 @@ export default function Toolbox() {
       .finally(() => setLoading(false));
   }, [searchParams, navigate]);
 
+  useEffect(() => {
+    if (!session?.user_id) return undefined;
+    let cancelled = false;
+    Promise.all([
+      api.usage(session.user_id).catch(() => null),
+      api.vipStatus(session.user_id).catch(() => null),
+    ]).then(([usageRes, vipRes]) => {
+      if (cancelled) return;
+      if (usageRes?.data) setUsage(usageRes.data);
+      if (vipRes?.data) setIsVip(Boolean(vipRes.data.is_vip));
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [session?.user_id]);
+
   const filtered = useMemo(() => {
     if (!q.trim()) return all;
     const k = q.trim().toLowerCase();
@@ -132,16 +177,64 @@ export default function Toolbox() {
   const office = filtered.filter((t) => t.category === "office");
   const life = filtered.filter((t) => t.category === "life");
 
+  const chatLeft = usage?.chat?.remain ?? null;
+  const imageLeft = usage?.image?.remain ?? null;
+  const chatUnlimited = Boolean(usage?.chat?.unlimited);
+  const imageUnlimited = Boolean(usage?.image?.unlimited);
+
   return (
     <>
       <div className="page-scroll">
-        <div className="hero">
-          <h1>你的全能智能外挂，点开即用！</h1>
+        <div className="hero toolbox-hero">
+          <h1>全部工具都能点开试用</h1>
+          <p>VIP 不是把工具藏起来，而是给你更高额度、更快产出，视频与 PPT 更畅用。</p>
         </div>
+
+        <div className="toolbox-convert">
+          <div className="toolbox-convert-main">
+            <strong>{isVip ? "你已是 VIP，额度更高" : "先免费爽用，不够再升级"}</strong>
+            <p>
+              {session?.user_id
+                ? isVip
+                  ? "继续创作即可；额度会明显高于普通用户。"
+                  : chatLeft != null
+                    ? `今日还可试用：对话 ${chatUnlimited ? "不限" : `${chatLeft} 次`} · 生图 ${
+                        imageUnlimited ? "不限" : `${imageLeft} 次`
+                      }。用完可开通 VIP 继续。`
+                    : "登录后可查看今日剩余免费额度。"
+                : "登录后即可试用写作、生图、修图等；额度用完再开通 VIP。"}
+            </p>
+          </div>
+          {!isVip && (
+            <button
+              type="button"
+              className="btn-primary toolbox-vip-btn"
+              onClick={() => navigate("/profile")}
+            >
+              查看 VIP 权益
+            </button>
+          )}
+        </div>
+
+        <div className="toolbox-value-row">
+          <div className="toolbox-value-item">
+            <b>全开放</b>
+            <span>工具都能点，先体验价值</span>
+          </div>
+          <div className="toolbox-value-item">
+            <b>额度差异</b>
+            <span>免费有日限，VIP 更高更稳</span>
+          </div>
+          <div className="toolbox-value-item">
+            <b>畅用加成</b>
+            <span>视频 / PPT 等在 VIP 下更完整</span>
+          </div>
+        </div>
+
         <div className="search-bar">
           <span>🔍</span>
           <input
-            placeholder="搜索工具名称"
+            placeholder="搜索工具名称，例如：写作、修图、PPT"
             value={q}
             onChange={(e) => setQ(e.target.value)}
           />

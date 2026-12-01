@@ -151,6 +151,7 @@ export const api = {
     request("/api/admin/orders/approve", { method: "POST", body: JSON.stringify(body) }),
   adminSms: () => request("/api/admin/sms"),
   profile: (userId) => request(`/api/users/${userId}/profile`),
+  usage: (userId) => request(`/api/users/${userId}/usage`),
   updateProfile: (body) =>
     request("/api/users/profile/update", {
       method: "POST",

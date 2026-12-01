@@ -2658,6 +2658,146 @@ a.user-bar-link.active {
   color: var(--muted);
 }
 
+.toolbox-hero h1 {
+  font-size: 30px;
+}
+
+.toolbox-hero p {
+  max-width: 640px;
+  margin: 0 auto;
+  line-height: 1.6;
+}
+
+.toolbox-convert {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin: 0 0 18px;
+  padding: 18px 20px;
+  border-radius: 18px;
+  background: linear-gradient(135deg, rgba(108, 92, 231, 0.1), rgba(162, 155, 254, 0.12));
+  border: 1px solid rgba(108, 92, 231, 0.14);
+}
+
+.toolbox-convert-main strong {
+  display: block;
+  margin-bottom: 6px;
+  color: #3d348b;
+  font-size: 16px;
+}
+
+.toolbox-convert-main p {
+  margin: 0;
+  color: #6b6685;
+  font-size: 13px;
+  line-height: 1.55;
+}
+
+.toolbox-vip-btn {
+  flex-shrink: 0;
+  border-radius: 12px;
+  padding: 10px 16px;
+  white-space: nowrap;
+}
+
+.toolbox-value-row {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 12px;
+  margin-bottom: 20px;
+}
+
+.toolbox-value-item {
+  padding: 14px 16px;
+  border-radius: 14px;
+  background: #fff;
+  border: 1px solid rgba(108, 92, 231, 0.1);
+  box-shadow: 0 8px 20px rgba(88, 70, 180, 0.05);
+}
+
+.toolbox-value-item b {
+  display: block;
+  margin-bottom: 4px;
+  color: #5b4cdb;
+  font-size: 14px;
+}
+
+.toolbox-value-item span {
+  color: #8b87a3;
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.tool-card-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+.tool-card-badges.compact {
+  margin-bottom: 8px;
+}
+
+.tool-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 650;
+  line-height: 1.4;
+}
+
+.tool-badge.tone-free,
+.tool-badge.tone-open {
+  background: rgba(255, 255, 255, 0.28);
+  color: #fff;
+}
+
+.tool-sm-card .tool-badge.tone-free,
+.tool-sm-card .tool-badge.tone-open {
+  background: rgba(108, 92, 231, 0.1);
+  color: #6c5ce7;
+}
+
+.tool-badge.tone-vip {
+  background: rgba(255, 214, 102, 0.95);
+  color: #7a4d00;
+}
+
+.tool-badge.tone-hot {
+  background: rgba(255, 255, 255, 0.22);
+  color: #fff;
+}
+
+.tool-sm-card .tool-badge.tone-hot {
+  background: #ffe8ef;
+  color: #d6336c;
+}
+
+.tool-badge.tone-tag {
+  background: rgba(255, 255, 255, 0.2);
+  color: #fff;
+}
+
+.tool-sm-card .tool-badge.tone-tag {
+  background: #f1eefc;
+  color: #6c5ce7;
+}
+
+@media (max-width: 860px) {
+  .toolbox-convert {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .toolbox-value-row {
+    grid-template-columns: 1fr;
+  }
+}
+
 .grid-3 {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
