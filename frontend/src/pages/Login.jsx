@@ -163,6 +163,7 @@ export default function Login({ portal = "user" }) {
     account: "",
     email: "",
     phone: "",
+    nickname: "",
     password: "",
     password2: "",
     email_code: "",
@@ -222,6 +223,8 @@ export default function Login({ portal = "user" }) {
     if (panel === "register") {
       if (!PHONE_RE.test(form.phone.trim())) errs.phone = "请输入 11 位手机号";
       if (!/^\d{4,8}$/.test(form.sms_code.trim())) errs.sms_code = "请输入短信验证码";
+      if (!form.nickname.trim()) errs.nickname = "请设置昵称";
+      else if (form.nickname.trim().length > 20) errs.nickname = "昵称不超过 20 字";
       if (form.password.length < 6) errs.password = "密码至少 6 位";
       if (form.password2 !== form.password) errs.password2 = "两次密码不一致";
       if (!agree) errs.agree = "请先勾选用户协议";
@@ -307,11 +310,12 @@ export default function Login({ portal = "user" }) {
         return;
       }
       if (panel === "register") {
+        const nick = form.nickname.trim();
         const res = await api.register({
           phone: form.phone.trim(),
           sms_code: form.sms_code.trim(),
           password: form.password,
-          nickname: `用户${form.phone.trim().slice(-4)}`,
+          nickname: nick || `用户${form.phone.trim().slice(-4)}`,
         });
         enterAfterAuth(res.data);
       }
@@ -560,6 +564,19 @@ export default function Login({ portal = "user" }) {
                   placeholder="请输入短信验证码"
                 />
                 <FieldError msg={fieldErr.sms_code} />
+              </div>
+              <div className="form-field">
+                <label>昵称</label>
+                <input
+                  name="nickname"
+                  maxLength={20}
+                  value={form.nickname}
+                  onChange={onChange}
+                  onBlur={() => blurValidate("nickname")}
+                  placeholder="怎么称呼你"
+                  autoComplete="nickname"
+                />
+                <FieldError msg={fieldErr.nickname} />
               </div>
               <div className="form-field">
                 <label>设置密码</label>
