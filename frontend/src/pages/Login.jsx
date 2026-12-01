@@ -347,7 +347,17 @@ export default function Login({ portal = "user" }) {
     <div className="auth-page">
       <div className="auth-card">
         <div className="auth-brand">
-          <div className="auth-logo">🤖</div>
+          <div className="auth-logo" aria-hidden="true">
+            <svg className="auth-logo-bot" viewBox="0 0 64 64" width="34" height="34">
+              <circle cx="32" cy="34" r="18" fill="#fff" opacity="0.95" />
+              <rect x="22" y="28" width="20" height="14" rx="7" fill="#6c5ce7" />
+              <circle cx="27.5" cy="35" r="2.2" fill="#fff" />
+              <circle cx="36.5" cy="35" r="2.2" fill="#fff" />
+              <path d="M32 16v6" stroke="#fff" strokeWidth="2.4" strokeLinecap="round" />
+              <circle cx="32" cy="14" r="3" fill="#fff" />
+              <path d="M18 34h4M42 34h4" stroke="#fff" strokeWidth="2.4" strokeLinecap="round" />
+            </svg>
+          </div>
           <h1>{isAdminPortal ? "Apex AI 管理端" : "Apex AI"}</h1>
           <p>{subtitle}</p>
         </div>
@@ -528,6 +538,19 @@ export default function Login({ portal = "user" }) {
           {panel === "register" && !isAdminPortal && (
             <>
               <div className="form-field">
+                <label>昵称</label>
+                <input
+                  name="nickname"
+                  maxLength={20}
+                  value={form.nickname}
+                  onChange={onChange}
+                  onBlur={() => blurValidate("nickname")}
+                  placeholder="请输入你的昵称"
+                  autoComplete="nickname"
+                />
+                <FieldError msg={fieldErr.nickname} />
+              </div>
+              <div className="form-field">
                 <label>手机号</label>
                 <div className="sms-inline">
                   <input
@@ -538,7 +561,7 @@ export default function Login({ portal = "user" }) {
                     value={form.phone}
                     onChange={onChange}
                     onBlur={() => blurValidate("phone")}
-                    placeholder="11 位手机号"
+                    placeholder="11位手机号"
                     autoComplete="tel"
                   />
                   <button
@@ -566,25 +589,12 @@ export default function Login({ portal = "user" }) {
                 <FieldError msg={fieldErr.sms_code} />
               </div>
               <div className="form-field">
-                <label>昵称</label>
-                <input
-                  name="nickname"
-                  maxLength={20}
-                  value={form.nickname}
-                  onChange={onChange}
-                  onBlur={() => blurValidate("nickname")}
-                  placeholder="怎么称呼你"
-                  autoComplete="nickname"
-                />
-                <FieldError msg={fieldErr.nickname} />
-              </div>
-              <div className="form-field">
                 <label>设置密码</label>
                 <PasswordInput
                   name="password"
                   value={form.password}
                   onChange={onChange}
-                  placeholder="至少 6 位"
+                  placeholder="至少6位"
                   autoComplete="new-password"
                 />
                 <FieldError msg={fieldErr.password} />
